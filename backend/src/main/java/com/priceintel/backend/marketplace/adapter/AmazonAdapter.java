@@ -703,6 +703,7 @@ public class AmazonAdapter implements MarketplaceAdapter {
                 .items(List.of())
                 .regionsTried(tried)
                 .regionsUnavailable(unavailable.isEmpty() ? null : unavailable)
+                .hiddenUnpriced(productsSeen)
                 .note(note.toString())
                 .sourceTimestamp(LocalDateTime.now())
                 .mocked(false)

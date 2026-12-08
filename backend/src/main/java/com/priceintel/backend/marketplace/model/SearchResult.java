@@ -41,4 +41,17 @@ public class SearchResult {
 
     /** Human-readable explanation when results were filtered or regions walked. */
     private String note;
+
+    /**
+     * Listings the marketplace did return but that were dropped for having no
+     * price. Lets an empty answer say "it exists, but is not priced there"
+     * instead of "nothing found", which reads as a wrong identifier.
+     */
+    private int hiddenUnpriced;
+
+    /**
+     * The marketplace could not be searched at all (its reader failed or timed
+     * out), so an empty answer here is not evidence the product is absent.
+     */
+    private boolean incomplete;
 }

@@ -58,7 +58,9 @@ public class MarketplaceConfigService {
         MarketplaceConfig cfg = repo.findByProvider(provider)
                 .orElseGet(() -> MarketplaceConfig.builder().provider(provider).build());
         // Merge: blank/absent secret values keep the previously stored value.
-        Map<String, String> merged = new LinkedHashMap<>(decryptCreds(cfg));
+        // Unreadable stored keys contribute nothing, so this save replaces them.
+        Map<String, String> previous = decryptCreds(cfg);
+        Map<String, String> merged = new LinkedHashMap<>(previous);
         if (req.getCredentials() != null) {
             req.getCredentials().forEach((k, v) -> {
                 if (v != null && !v.isBlank()) {
@@ -70,8 +72,12 @@ public class MarketplaceConfigService {
         cfg.setEncryptedCredentials(crypto.encrypt(toJson(merged)));
         if (merged.isEmpty()) {
             cfg.setStatus("NOT_CONFIGURED");
-        } else if (!"CONNECTED".equals(cfg.getStatus())) {
+            cfg.setLastMessage(null);
+        } else if (!merged.equals(previous) || !"CONNECTED".equals(cfg.getStatus())) {
+            // New or changed keys have not been tested. Keeping an earlier
+            // "Connected" here would vouch for keys nobody has tried.
             cfg.setStatus("CONFIGURED"); // credentials saved; test to verify
+            cfg.setLastMessage(null);
         }
         repo.save(cfg);
         hydrate(provider, merged, req.isEnabled());
@@ -84,6 +90,16 @@ public class MarketplaceConfigService {
         MarketplaceConfig cfg = repo.findByProvider(provider)
                 .orElseThrow(() -> new BadRequestException("Configure " + provider + " before testing"));
         Map<String, String> creds = decryptCreds(cfg);
+        if (isUnreadable(cfg)) {
+            // Testing with nothing loaded would test whatever the live beans
+            // still hold (environment variables, or keys from before) and could
+            // answer "Connection successful" for keys that cannot be used.
+            cfg.setStatus("ERROR");
+            cfg.setLastMessage(UNREADABLE_MESSAGE);
+            cfg.setLastCheckedAt(Instant.now());
+            repo.save(cfg);
+            return toStatus(provider);
+        }
         hydrate(provider, creds, true); // force-enable for the duration of the test
 
         String status;
@@ -182,6 +198,15 @@ public class MarketplaceConfigService {
         Map<String, String> creds = decryptCreds(cfg);
         boolean configured = !creds.isEmpty();
         String status = cfg != null ? cfg.getStatus() : "NOT_CONFIGURED";
+        String lastMessage = cfg != null ? cfg.getLastMessage() : null;
+        // The stored status records the last test, which may have run on
+        // another machine with another CRYPTO_SECRET (a copied database). If
+        // the keys cannot be decrypted here, nothing can use them, whatever
+        // that old test said.
+        if (isUnreadable(cfg)) {
+            status = "ERROR";
+            lastMessage = UNREADABLE_MESSAGE;
+        }
         return MarketplaceStatusResponse.builder()
                 .code(provider.name())
                 .name(provider.displayName())
@@ -190,7 +215,7 @@ public class MarketplaceConfigService {
                 .configured(configured)
                 .status(status)
                 .lastChecked(cfg != null ? cfg.getLastCheckedAt() : null)
-                .lastMessage(cfg != null ? cfg.getLastMessage() : null)
+                .lastMessage(lastMessage)
                 .capabilities(provider.capabilities())
                 .credentials(mask(provider, creds))
                 .build();
@@ -211,6 +236,23 @@ public class MarketplaceConfigService {
             }
         });
         return out;
+    }
+
+    static final String UNREADABLE_MESSAGE = "The saved keys cannot be read on this server: they were "
+            + "encrypted with a different CRYPTO_SECRET. Enter the keys again and save to replace them.";
+
+    /** Keys are stored but cannot be decrypted with this server's CRYPTO_SECRET. */
+    boolean isUnreadable(MarketplaceConfig cfg) {
+        if (cfg == null || cfg.getEncryptedCredentials() == null
+                || cfg.getEncryptedCredentials().isBlank()) {
+            return false;
+        }
+        try {
+            crypto.decrypt(cfg.getEncryptedCredentials());
+            return false;
+        } catch (Exception e) {
+            return true;
+        }
     }
 
     private Map<String, String> decryptCreds(MarketplaceConfig cfg) {

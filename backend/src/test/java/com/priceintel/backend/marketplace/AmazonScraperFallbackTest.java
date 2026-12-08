@@ -1,6 +1,7 @@
 package com.priceintel.backend.marketplace;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -128,7 +129,7 @@ class AmazonScraperFallbackTest {
         @Test
         @DisplayName("a converted price is left out, and the reason is given")
         void convertedPriceIsNotUsed() {
-            when(client.getProduct(anyString(), eq("co.uk"))).thenReturn(CONVERTED_UK);
+            when(client.getProduct(anyString(), eq("co.uk"), eq(false))).thenReturn(CONVERTED_UK);
 
             SearchResult result = search.search(asinIn("GB"));
 
@@ -145,7 +146,7 @@ class AmazonScraperFallbackTest {
         @DisplayName("a converted price is used when asked for, and carries its own label")
         void convertedPriceCanBeAccepted() {
             props.setAcceptConvertedPrices(true);
-            when(client.getProduct(anyString(), eq("co.uk"))).thenReturn(CONVERTED_UK);
+            when(client.getProduct(anyString(), eq("co.uk"), eq(false))).thenReturn(CONVERTED_UK);
 
             var item = search.search(asinIn("GB")).getItems().get(0);
 
@@ -162,7 +163,7 @@ class AmazonScraperFallbackTest {
         @Test
         @DisplayName("a natively quoted price is not labelled an estimate")
         void nativePriceIsNotAnEstimate() {
-            when(client.getProduct(anyString(), eq("in"))).thenReturn(NATIVE_IN);
+            when(client.getProduct(anyString(), eq("in"), eq(false))).thenReturn(NATIVE_IN);
 
             var item = search.search(asinIn("IN")).getItems().get(0);
 
@@ -173,7 +174,7 @@ class AmazonScraperFallbackTest {
         @Test
         @DisplayName("a natively quoted price is used as it stands")
         void nativePriceIsUsed() {
-            when(client.getProduct(anyString(), eq("in"))).thenReturn(NATIVE_IN);
+            when(client.getProduct(anyString(), eq("in"), eq(false))).thenReturn(NATIVE_IN);
 
             SearchResult result = search.search(asinIn("IN"));
 
@@ -189,7 +190,7 @@ class AmazonScraperFallbackTest {
         void storefrontIsWhatAnswered() {
             // Seen live: a request for the UK came back from Germany, because
             // the service treats the domain as a starting point.
-            when(client.getProduct(anyString(), eq("co.uk"))).thenReturn("""
+            when(client.getProduct(anyString(), eq("co.uk"), eq(false))).thenReturn("""
                     {"asin":"B0DGHMNQ5Z","found":true,"marketplace":"de",
                      "product_name":"Apple AirPods 4","price_status":"unavailable"}
                     """);
@@ -204,7 +205,7 @@ class AmazonScraperFallbackTest {
         @DisplayName("barcodes from the detail table are kept, and the link opens the right store")
         void identifiersAndLink() {
             props.setAcceptConvertedPrices(true);
-            when(client.getProduct(anyString(), eq("co.uk"))).thenReturn(CONVERTED_UK);
+            when(client.getProduct(anyString(), eq("co.uk"), eq(false))).thenReturn(CONVERTED_UK);
 
             var item = search.search(asinIn("GB")).getItems().get(0);
 
@@ -219,7 +220,7 @@ class AmazonScraperFallbackTest {
         @Test
         @DisplayName("a parent or variant listing is recorded as the listing Amazon served")
         void variantListingIsRecorded() {
-            when(client.getProduct(anyString(), eq("co.uk"))).thenReturn("""
+            when(client.getProduct(anyString(), eq("co.uk"), eq(false))).thenReturn("""
                     {"asin":"B0016URDD0","listing_asin":"B00L707YW4","found":true,
                      "marketplace":"co.uk","product_name":"Barrettine Danish Oil",
                      "price_status":"unavailable"}
@@ -234,7 +235,7 @@ class AmazonScraperFallbackTest {
         @Test
         @DisplayName("an ASIN on none of its marketplaces is no results, not an error")
         void notFound() {
-            when(client.getProduct(anyString(), anyString())).thenReturn(null);
+            when(client.getProduct(anyString(), anyString(), eq(false))).thenReturn(null);
 
             SearchResult result = search.search(asinIn("GB"));
 
@@ -245,7 +246,7 @@ class AmazonScraperFallbackTest {
         @Test
         @DisplayName("a scraper failure empties this channel rather than failing the search")
         void failureIsContained() {
-            when(client.getProduct(anyString(), anyString()))
+            when(client.getProduct(anyString(), anyString(), eq(false)))
                     .thenThrow(new MarketplaceApiException("Chrome failed to launch"));
 
             SearchResult result = search.search(asinIn("GB"));
@@ -276,12 +277,12 @@ class AmazonScraperFallbackTest {
         @Test
         @DisplayName("the request names the storefront asked for")
         void domainIsPassedThrough() {
-            when(client.getProduct(anyString(), anyString())).thenReturn(NATIVE_IN);
+            when(client.getProduct(anyString(), anyString(), eq(false))).thenReturn(NATIVE_IN);
 
             search.search(asinIn("DE"));
 
-            verify(client).getProduct("B08RC6981L", "de");
-            verify(client, never()).getProduct(anyString(), eq("com"));
+            verify(client).getProduct("B08RC6981L", "de", false);
+            verify(client, never()).getProduct(anyString(), eq("com"), anyBoolean());
         }
     }
 }

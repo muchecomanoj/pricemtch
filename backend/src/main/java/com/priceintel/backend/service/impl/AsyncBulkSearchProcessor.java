@@ -192,6 +192,13 @@ public class AsyncBulkSearchProcessor {
     }
 
     private BulkSearchRow.Status statusOf(ChannelSearchResponse r) {
+        // Nothing came back because a channel could not be searched (it timed
+        // out, errored or rate-limited us). That is "not searched", not "nothing
+        // matched": counting it as a result hides the rows that need another go.
+        boolean empty = r.getItems() == null || r.getItems().isEmpty();
+        if (empty && r.isRetryable()) {
+            return BulkSearchRow.Status.ERROR;
+        }
         String s = r.getStatus();
         if (s == null) {
             return BulkSearchRow.Status.NO_LISTINGS;

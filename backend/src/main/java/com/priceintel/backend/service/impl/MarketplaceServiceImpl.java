@@ -67,6 +67,7 @@ public class MarketplaceServiceImpl implements MarketplaceService {
                     marketplace, request.getQuery(), dropped);
             result.setItems(priced);
             result.setTotalResults(priced.size());
+            result.setHiddenUnpriced(result.getHiddenUnpriced() + dropped);
             if (result.getNote() == null) {
                 result.setNote(dropped + " listing(s) without a price were hidden.");
             }

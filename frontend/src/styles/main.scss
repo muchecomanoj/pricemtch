@@ -1596,3 +1596,91 @@ td .ai-verdict__reason {
 @media (min-width: 992px) {
   .settings-nav-card { position: sticky; top: 1rem; }
 }
+
+// ── Back-to-top button ──────────────────────────────────────────
+// Bottom-right on every page. A frosted dial with a gradient core; the ring
+// around it fills as the page is scrolled. On hover the arrow lifts and a
+// "Back to top" label slides out to its left.
+.scroll-top {
+  position: fixed; right: 1.5rem; bottom: 1.5rem; z-index: 1040;
+  display: inline-flex; align-items: center; gap: 0.6rem;
+  padding: 0; border: 0; background: none; cursor: pointer;
+  opacity: 0; visibility: hidden; transform: translateY(16px) scale(0.9);
+  transition: opacity 0.28s ease, transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1), visibility 0.28s;
+}
+.scroll-top.is-visible { opacity: 1; visibility: visible; transform: translateY(0) scale(1); }
+
+.scroll-top__dial {
+  position: relative; width: 56px; height: 56px; border-radius: 50%;
+  display: grid; place-items: center;
+  background: color-mix(in srgb, var(--card-bg) 72%, transparent);
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  border: 1px solid var(--border-soft);
+  box-shadow: var(--shadow-lg);
+  transition: box-shadow 0.25s ease, transform 0.25s ease;
+}
+.scroll-top__ring { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+.scroll-top__track { stroke: var(--border-soft); }
+.scroll-top__progress { transition: stroke-dashoffset 0.12s linear; }
+
+.scroll-top__core {
+  position: relative; width: 40px; height: 40px; border-radius: 50%;
+  display: grid; place-items: center; color: #fff;
+  background: var(--grad-primary);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 4px 12px rgba(43, 143, 216, 0.35);
+  overflow: hidden;
+  transition: transform 0.25s ease;
+}
+// A soft shine that sweeps across the core on hover.
+.scroll-top__core::after {
+  content: ''; position: absolute; top: 0; left: -75%; width: 50%; height: 100%;
+  background: linear-gradient(120deg, transparent, rgba(255, 255, 255, 0.45), transparent);
+  transform: skewX(-20deg);
+}
+.scroll-top__core svg { transition: transform 0.25s ease; }
+
+.scroll-top__label {
+  order: -1; white-space: nowrap;
+  padding: 0.4rem 0.8rem; border-radius: 999px;
+  font-size: 0.8rem; font-weight: 600; letter-spacing: 0.01em;
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--card-bg) 85%, transparent);
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  border: 1px solid var(--border-soft); box-shadow: var(--shadow-md);
+  opacity: 0; transform: translateX(10px); pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.25s ease;
+}
+
+.scroll-top:hover .scroll-top__dial,
+.scroll-top:focus-visible .scroll-top__dial { box-shadow: var(--shadow-glow), var(--shadow-lg); transform: translateY(-3px); }
+.scroll-top:hover .scroll-top__core { transform: scale(1.06); }
+.scroll-top:hover .scroll-top__core svg { animation: scroll-top-lift 0.6s ease; }
+.scroll-top:hover .scroll-top__core::after { left: 125%; transition: left 0.6s ease; }
+.scroll-top:hover .scroll-top__label,
+.scroll-top:focus-visible .scroll-top__label { opacity: 1; transform: translateX(0); }
+.scroll-top:active .scroll-top__core { transform: scale(0.94); }
+.scroll-top:focus-visible { outline: none; }
+.scroll-top:focus-visible .scroll-top__dial { outline: 3px solid var(--primary); outline-offset: 3px; }
+
+@keyframes scroll-top-lift {
+  0%   { transform: translateY(0); }
+  40%  { transform: translateY(-6px); opacity: 0; }
+  41%  { transform: translateY(8px); opacity: 0; }
+  100% { transform: translateY(0); opacity: 1; }
+}
+
+[data-bs-theme='dark'] .scroll-top__core {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 4px 16px rgba(63, 169, 245, 0.35);
+}
+
+// Phones and tablets: smaller, and no hover label (there is no hover).
+@media (max-width: 991.98px) {
+  .scroll-top { right: 1rem; bottom: 1rem; }
+  .scroll-top__dial { width: 48px; height: 48px; }
+  .scroll-top__core { width: 34px; height: 34px; }
+  .scroll-top__label { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .scroll-top, .scroll-top__dial, .scroll-top__core, .scroll-top__core svg,
+  .scroll-top__label, .scroll-top__progress { transition: none; animation: none !important; }
+}

@@ -132,7 +132,9 @@ public class AmazonScraperSearch {
         log.info("SP-API is not authorised for Amazon {} — reading {} from the scraper instead",
                 country, asin);
         try {
-            String json = client.getProduct(asin, domain);
+            // No other-sellers panel: the search reads only the listing itself,
+            // and the panel was most of the time an unpriced UK row took.
+            String json = client.getProduct(asin, domain, false);
             SearchResult result = normalizer.toSearchResult(
                     json, asin, country, props.isAcceptConvertedPrices());
             result.setRegionsTried(new ArrayList<>(java.util.List.of(country + " (scraper)")));
@@ -147,6 +149,7 @@ public class AmazonScraperSearch {
                     .sourceTimestamp(java.time.LocalDateTime.now())
                     .regionsUnavailable(new ArrayList<>(java.util.List.of(
                             country + " (scraper unavailable)")))
+                    .incomplete(true)
                     .note("Amazon " + country + " is not covered by the SP-API authorisation, and "
                             + "the page reader could not be reached: " + e.getMessage())
                     .build();

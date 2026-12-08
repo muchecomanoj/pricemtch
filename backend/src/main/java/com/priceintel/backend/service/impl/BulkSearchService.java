@@ -310,6 +310,53 @@ public class BulkSearchService {
                 + "Products you saved from it stay in your catalogue.";
     }
 
+    /**
+     * Searches again the rows that could not be searched the first time.
+     *
+     * <p>Only ERROR rows go back to PENDING: the worker skips everything else,
+     * so a row that found nothing keeps its answer and no quota is spent on it
+     * twice.</p>
+     */
+    @Transactional
+    public BulkSearchJob retryFailedRows(Long jobId) {
+        BulkSearchJob job = get(jobId);
+        if (job.getStatus() == BulkSearchJob.Status.PENDING
+                || job.getStatus() == BulkSearchJob.Status.PROCESSING) {
+            throw new BadRequestException("That search is still running — "
+                    + job.getProcessedRows() + " of " + job.getTotalRows()
+                    + " row(s) done. Wait for it to finish before retrying.");
+        }
+
+        List<BulkSearchRow> failed = rowRepo.findByJobIdAndStatus(
+                jobId, BulkSearchRow.Status.ERROR);
+        if (failed.isEmpty()) {
+            throw new BadRequestException(
+                    "No rows failed in this search, so there is nothing to retry.");
+        }
+
+        for (BulkSearchRow row : failed) {
+            row.setStatus(BulkSearchRow.Status.PENDING);
+            // Cleared so a row that fails again shows this attempt's reason
+            // rather than the last one's.
+            row.setMessage(null);
+            row.setSearchedAt(null);
+        }
+        rowRepo.saveAll(failed);
+
+        job.setStatus(BulkSearchJob.Status.PENDING);
+        job.setMessage("Retrying " + failed.size() + " failed row(s).");
+        job.setFinishedAt(null);
+        // Set now rather than at the worker's first flush, so the progress bar
+        // does not sit at 100% while the rows wait their turn.
+        job.setProcessedRows(Math.max(0, job.getProcessedRows() - failed.size()));
+        job.setErrorRows(0);
+        jobRepo.save(job);
+
+        log.info("Retrying {} failed row(s) of bulk search job {}", failed.size(), jobId);
+        startAfterCommit(jobId);
+        return job;
+    }
+
     // ---------- saving a result into the catalogue ----------
 
     /**

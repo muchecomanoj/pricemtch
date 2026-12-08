@@ -134,6 +134,21 @@ public class BulkSearchController {
         return ResponseEntity.ok(ApiResponse.success(result, result.getMessage()));
     }
 
+    @PostMapping("/{jobId}/retry")
+    @PreAuthorize(WRITE_ROLES)
+    @Operation(summary = "Search again the rows that could not be searched",
+            description = "Resets this job's **ERROR** rows to PENDING and queues the job again. "
+                    + "Rows that already got an answer, including those that found nothing, are "
+                    + "left alone.\n\n"
+                    + "Returns **202** with the job at `status: PENDING`; poll it as you would "
+                    + "after an upload. **400** when the run is still going, or when no row "
+                    + "failed — both messages are written to be shown.")
+    public ResponseEntity<ApiResponse<BulkSearchJob>> retry(@PathVariable Long jobId) {
+        BulkSearchJob job = service.retryFailedRows(jobId);
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(ApiResponse.success(job,
+                job.getMessage()));
+    }
+
     @DeleteMapping("/{jobId}")
     @PreAuthorize(WRITE_ROLES)
     @Operation(summary = "Delete one finished search from the history",

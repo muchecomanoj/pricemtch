@@ -76,6 +76,16 @@ public class AmazonScraperClient {
      *         marketplace (its 404). Not found is an answer, not a failure.
      */
     public String getProduct(String asin, String domain) {
+        return getProduct(asin, domain, true);
+    }
+
+    /**
+     * As {@link #getProduct(String, String)}, choosing whether the scraper also
+     * opens the "other sellers" panel. That panel costs ~10-15s a call — most
+     * of it waiting on listings that turn out to have no offers — and only the
+     * offers read uses what it returns, so searches pass false.
+     */
+    public String getProduct(String asin, String domain, boolean includeOtherSellers) {
         if (!props.isFullyConfigured()) {
             throw new MarketplaceApiException(
                     "The Amazon scraper is not configured. Set amazon.scraper.enabled=true "
@@ -98,7 +108,8 @@ public class AmazonScraperClient {
             String body = restClient.post()
                     .uri(props.getBaseUrl() + "/api/product")
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(Map.of("asin", asin, "domain", domain))
+                    .body(Map.of("asin", asin, "domain", domain,
+                            "include_other_sellers", includeOtherSellers))
                     .accept(MediaType.APPLICATION_JSON)
                     .retrieve()
                     .body(String.class);

@@ -502,7 +502,7 @@ public class ChannelSearchPlanner {
 
             int count = result.getItems() == null ? 0 : result.getItems().size();
             steps.add(step
-                    .outcome(count > 0 ? "SUCCESS" : "NO_RESULT")
+                    .outcome(outcomeOf(result, count))
                     .resultCount(count)
                     .sourceTimestamp(result.getSourceTimestamp() == null ? null
                             : result.getSourceTimestamp().toInstant(java.time.ZoneOffset.UTC))
@@ -532,6 +532,25 @@ public class ChannelSearchPlanner {
                     correlationId, mp, attempt.value(), e.getMessage());
             return null;
         }
+    }
+
+    /**
+     * An empty answer means one of three things, and each needs a different
+     * action: the channel could not be searched (try again), it has the product
+     * but no price (nothing to compare against), or it really has nothing
+     * (check the identifier).
+     */
+    private String outcomeOf(SearchResult result, int count) {
+        if (count > 0) {
+            return "SUCCESS";
+        }
+        if (result.isIncomplete()) {
+            return "PROVIDER_ERROR";
+        }
+        if (result.getHiddenUnpriced() > 0) {
+            return "UNPRICED";
+        }
+        return "NO_RESULT";
     }
 
     /** FR-SRCH-002: each failure mode recorded as its own outcome. */
@@ -727,8 +746,34 @@ public class ChannelSearchPlanner {
         if (steps.stream().anyMatch(s -> "AUTHENTICATION_ERROR".equals(s.getOutcome()))) {
             return "The marketplace rejected our credentials. Check the connector settings.";
         }
+        List<String> failed = channelsWith(steps, "PROVIDER_ERROR");
+        if (!failed.isEmpty()) {
+            return "Could not search " + String.join(" or ", failed) + " — it did not answer "
+                    + "properly, so this is not evidence the product is absent. Search again.";
+        }
+        List<String> unpriced = channelsWith(steps, "UNPRICED");
+        if (!unpriced.isEmpty()) {
+            return "Found on " + String.join(" and ", unpriced) + ", but the listing has no price "
+                    + "there — usually out of stock, discontinued, or sold only through \"See all "
+                    + "buying options\". The identifier is fine; there is just no price to "
+                    + "compare against.";
+        }
         return "Searched every channel and found nothing. Check the identifier is correct and "
                 + "that the product is sold in the regions we can reach.";
+    }
+
+    /** The marketplaces whose search ended with this outcome, named for a person. */
+    private List<String> channelsWith(List<SearchStep> steps, String outcome) {
+        return steps.stream()
+                .filter(s -> outcome.equals(s.getOutcome()) && !"AI".equals(s.getMarketplace()))
+                .map(s -> switch (String.valueOf(s.getMarketplace())) {
+                    case "AMAZON" -> "Amazon";
+                    case "EBAY" -> "eBay";
+                    case "KEEPA" -> "Keepa";
+                    default -> s.getMarketplace();
+                })
+                .distinct()
+                .toList();
     }
 
     /** One thing to search for, and what kind of thing it is. */

@@ -14,6 +14,9 @@ public interface BulkSearchRowRepository extends JpaRepository<BulkSearchRow, Lo
 
     List<BulkSearchRow> findByJobIdOrderByRowNumberAsc(Long jobId);
 
+    /** One job's rows in a given state — used to retry the failed ones. */
+    List<BulkSearchRow> findByJobIdAndStatus(Long jobId, BulkSearchRow.Status status);
+
     Page<BulkSearchRow> findByJobIdAndStatusOrderByRowNumberAsc(
             Long jobId, BulkSearchRow.Status status, Pageable pageable);
 }
