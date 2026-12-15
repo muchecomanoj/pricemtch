@@ -208,6 +208,16 @@ public class ChannelSearchPlanner {
             builder.status("NOT_JUDGED");
             return;
         }
+        if (request.isAsinOnly() && request.getIdentifiers() != null) {
+            var confirmed = judgeService.confirmedByAsin(
+                    request.getIdentifiers().get("ASIN"), items, mp.name());
+            if (!confirmed.isEmpty()) {
+                marketplaceItems.record(confirmed);
+                builder.matches(confirmed).rejected(List.of())
+                        .status("FOUND").message("Found on Amazon by its exact ASIN.");
+                return;
+            }
+        }
         long start = System.currentTimeMillis();
         var verdicts = judgeService.judge(request, items, mp.name());
         boolean judged = verdicts.judgedByAi();
@@ -289,6 +299,7 @@ public class ChannelSearchPlanner {
                 .maxResults(request.getMaxResults())
                 .forceRefresh(request.isForceRefresh())
                 .judge(request.isJudge())
+                .asinOnly(request.isAsinOnly())
                 .includeSimilar(request.isIncludeSimilar())
                 .requirePrice(request.getRequirePrice())
                 .build();

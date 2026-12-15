@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Amazon Product Scraper</title>
+<style>
+  :root { --ink:#1b1f24; --muted:#5f6b7a; --line:#e3e7ec; --bg:#f6f7f9; --card:#fff; --accent:#e47911; --dark:#232f3e; --ok:#1a7f37; --bad:#c62828; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:var(--dark); color:#fff; padding:14px 28px; display:flex; align-items:center; gap:16px; }
+  header h1 { font-size:18px; margin:0; font-weight:600; }
+  header .stats { margin-left:auto; font-size:12px; color:#c8d0da; }
+  header a { color:#ffb860; }
+  main { max-width:1100px; margin:24px auto; padding:0 20px; }
+  .tabs { display:flex; gap:4px; border-bottom:1px solid var(--line); margin-bottom:18px; }
+  .tab { padding:10px 18px; cursor:pointer; border:none; background:none; font:inherit; color:var(--muted); border-bottom:2px solid transparent; }
+  .tab.active { color:var(--ink); border-color:var(--accent); font-weight:600; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:20px; margin-bottom:16px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:end; }
+  label { font-size:12px; color:var(--muted); display:block; margin-bottom:4px; }
+  input[type=text], select { padding:9px 11px; border:1px solid #cdd3da; border-radius:6px; font:inherit; min-width:180px; }
+  input[type=text] { width:320px; }
+  button.primary { background:var(--accent); color:#fff; border:none; border-radius:6px; padding:10px 18px; font:inherit; font-weight:600; cursor:pointer; }
+  button.primary:disabled { opacity:.5; cursor:default; }
+  button.ghost, a.ghost { background:none; border:1px solid #cdd3da; border-radius:6px; padding:9px 14px; font:inherit; cursor:pointer; color:var(--ink); text-decoration:none; display:inline-block; }
+  .err { color:var(--bad); }
+  .muted { color:var(--muted); }
+  .product { display:grid; grid-template-columns:260px 1fr; gap:24px; }
+  .product img.main { width:100%; max-height:300px; object-fit:contain; background:#fff; }
+  .thumbs { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
+  .thumbs img { width:44px; height:44px; object-fit:contain; border:1px solid var(--line); border-radius:4px; cursor:pointer; background:#fff; }
+  .product h2 { font-size:18px; margin:0 0 6px; }
+  .price { font-size:24px; font-weight:700; }
+  .strike { text-decoration:line-through; color:var(--muted); margin-left:8px; }
+  .pill { display:inline-block; padding:2px 8px; border-radius:10px; font-size:12px; background:#eef1f4; margin-right:6px; }
+  .pill.ok { background:#e6f4ea; color:var(--ok); } .pill.bad { background:#fdecea; color:var(--bad); }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:500; }
+  ul.feat { padding-left:18px; margin:8px 0; }
+  .drop { border:2px dashed #cdd3da; border-radius:8px; padding:28px; text-align:center; cursor:pointer; }
+  .drop.over { border-color:var(--accent); background:#fff8f0; }
+  .bar { height:10px; background:#eef1f4; border-radius:5px; overflow:hidden; margin:10px 0; }
+  .bar > div { height:100%; background:var(--accent); width:0; transition:width .3s; }
+  .results { max-height:520px; overflow:auto; }
+  .results td.t { max-width:420px; }
+  details summary { cursor:pointer; color:var(--muted); margin-top:10px; }
+  pre { background:#0f1720; color:#d6e2ee; padding:12px; border-radius:6px; overflow:auto; max-height:400px; font-size:12px; }
+  .hidden { display:none; }
+  .secs { columns:2 420px; column-gap:24px; }
+  .sec { break-inside:avoid; margin-bottom:16px; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+  .sec h4 { margin:0; padding:8px 10px; background:#f3f5f7; font-size:14px; }
+  .sec th { width:42%; }
+  @media (max-width:700px){ .product{grid-template-columns:1fr} input[type=text]{width:100%} }
+</style>
+</head>
+<body>
+<header>
+  <h1>Amazon Product Scraper</h1>
+  <span class="stats" id="stats"></span>
+  <a href="/docs" target="_blank">API docs</a>
+</header>
+<main>
+  <div class="tabs">
+    <button class="tab active" data-tab="single">Single ASIN</button>
+    <button class="tab" data-tab="bulk">Bulk upload (Excel)</button>
+    <button class="tab" data-tab="history">History (saved)</button>
+  </div>
+
+  <!-- SINGLE -->
+  <section id="single">
+    <div class="card">
+      <form id="singleForm" class="row">
+        <div><label>ASIN or product URL</label><input type="text" id="asin" placeholder="B0BSHF7WHW" required></div>
+        <div><label>Marketplace</label><select id="region1" class="regionSel"></select></div>
+        <div><label>&nbsp;</label><label style="display:flex;gap:6px;align-items:center;margin:0;padding:9px 0"><input type="checkbox" id="fresh"> Skip cache</label></div>
+        <div><button class="primary" id="goBtn">Scrape</button></div>
+      </form>
+    </div>
+    <div id="singleOut"></div>
+  </section>
+
+  <!-- BULK -->
+  <section id="bulk" class="hidden">
+    <div class="card">
+      <div class="row" style="margin-bottom:14px">
+        <div><label>Marketplace</label><select id="region2" class="regionSel"></select></div>
+        <div><a class="ghost" href="api/template">Download template</a></div>
+      </div>
+      <div class="drop" id="drop">
+        <input type="file" id="file" accept=".xlsx,.csv,.txt" hidden>
+        <strong>Drop an .xlsx / .csv file here</strong> or click to choose<br>
+        <span class="muted">Use a column named <code>asin</code> (product URLs also work). Duplicates are removed.</span>
+        <div id="fileName" style="margin-top:8px"></div>
+      </div>
+      <div style="margin-top:14px"><button class="primary" id="uploadBtn" disabled>Start bulk scrape</button></div>
+    </div>
+    <div id="jobCard" class="card hidden">
+      <div class="row" style="justify-content:space-between;align-items:center">
+        <div id="jobInfo"></div>
+        <div class="row">
+          <a class="ghost" id="dlXlsx" href="#">Download Excel</a>
+          <a class="ghost" id="dlJson" href="#">Download JSON</a>
+        </div>
+      </div>
+      <div class="bar"><div id="bar"></div></div>
+      <div class="results"><table id="resTable"><thead><tr><th>ASIN</th><th>Status</th><th>Title</th><th>Price</th><th>Rating</th><th>Reviews</th><th>Stock</th></tr></thead><tbody></tbody></table></div>
+    </div>
+  </section>
+  <!-- HISTORY (from database) -->
+  <section id="history" class="hidden">
+    <div class="card">
+      <h3 style="margin-top:0">Past runs</h3>
+      <div class="results" style="max-height:300px"><table id="jobsTable"><thead><tr><th>When</th><th>Type</th><th>Region</th><th>File</th><th>Total</th><th>OK</th><th>Failed</th><th>Status</th><th></th></tr></thead><tbody></tbody></table></div>
+    </div>
+    <div class="card">
+      <div class="row" style="margin-bottom:10px">
+        <div><label>Search saved products (ASIN, title, brand)</label><input type="text" id="hq" placeholder="e.g. BETOOLL"></div>
+        <div><label>Marketplace</label><select id="hregion"><option value="">All</option></select></div>
+        <div><button class="ghost" id="hsearch">Search</button></div>
+        <div class="muted" id="hcount" style="padding:9px 0"></div>
+      </div>
+      <div class="results"><table id="prodTable"><thead><tr><th></th><th>ASIN</th><th>Region</th><th>Title</th><th>Brand</th><th>Price</th><th>Rating</th><th>Scraped</th></tr></thead><tbody></tbody></table></div>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
+  document.querySelectorAll(".tab").forEach(x => x.classList.toggle("active", x === t));
+  $("#single").classList.toggle("hidden", t.dataset.tab !== "single");
+  $("#bulk").classList.toggle("hidden", t.dataset.tab !== "bulk");
+  $("#history").classList.toggle("hidden", t.dataset.tab !== "history");
+  if (t.dataset.tab === "history") loadHistory();
+});
+
+fetch("api/regions").then(r => r.json()).then(regs => {
+  $("#hregion").innerHTML += Object.keys(regs).map(k => `<option value="${k}">${k.toUpperCase()}</option>`).join("");
+  const saved = localStorage.getItem("region") || "us";
+  document.querySelectorAll(".regionSel").forEach(sel => {
+    sel.innerHTML = Object.entries(regs).map(([k, v]) => `<option value="${k}">${k.toUpperCase()} — ${v.domain.replace("www.","")}</option>`).join("");
+    sel.value = saved;
+    sel.onchange = () => { localStorage.setItem("region", sel.value); document.querySelectorAll(".regionSel").forEach(s => s.value = sel.value); };
+  });
+});
+
+async function refreshStats() {
+  try { const s = await (await fetch("api/stats")).json();
+    $("#stats").textContent = `requests ${s.requests} · ok ${s.ok} · blocked&retried ${s.blocked} · cache ${s.cached_items} · proxies ${s.proxies}`; } catch {}
+}
+refreshStats(); setInterval(refreshStats, 5000);
+
+// ---------- single ----------
+$("#singleForm").onsubmit = async e => {
+  e.preventDefault();
+  const asin = $("#asin").value.trim(); if (!asin) return;
+  const btn = $("#goBtn"); btn.disabled = true; btn.textContent = "Scraping…";
+  $("#singleOut").innerHTML = `<div class="card muted">Fetching ${esc(asin)}…</div>`;
+  try {
+    const r = await fetch(`ui/product/${encodeURIComponent(asin)}?region=${$("#region1").value}&fresh=${$("#fresh").checked}`);
+    renderProduct(await r.json());
+  } catch (err) { $("#singleOut").innerHTML = `<div class="card err">${esc(err)}</div>`; }
+  btn.disabled = false; btn.textContent = "Scrape"; refreshStats();
+};
+
+function renderProduct(p) {
+  if (p.status !== "ok") {
+    $("#singleOut").innerHTML = `<div class="card"><span class="pill bad">${esc(p.status)}</span> <span class="err">${esc(p.error)}</span></div>`;
+    return;
+  }
+  const imgs = (p.images || []).slice(0, 12);
+  const secs = Object.entries(p.detail_sections || {});
+  const sectionsHtml = secs.map(([name, kv]) => `<div class="sec"><h4>${esc(name)}</h4><table>${
+    Object.entries(kv).map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join("")}</table></div>`).join("");
+  $("#singleOut").innerHTML = `<div class="card">
+    <div class="product">
+      <div>
+        ${p.main_image ? `<img class="main" id="mainImg" src="${esc(p.main_image)}" alt="">` : ""}
+        <div class="thumbs">${imgs.map(u => `<img src="${esc(u)}" onclick="document.getElementById('mainImg').src=this.src">`).join("")}</div>
+      </div>
+      <div>
+        <h2>${esc(p.title)}</h2>
+        <div class="muted">${esc(p.brand || "")} · <a href="${esc(p.url)}" target="_blank">${esc(p.asin)}</a> · ${p.elapsed_ms != null ? `${p.elapsed_ms} ms${p.cached ? " (cached)" : ""}` : ""}${p.saved ? " · saved to database" : ""}${p.scraped_at ? `saved ${esc(when(p.scraped_at))}` : ""}</div>
+        <div style="margin:10px 0">
+          <span class="price">${p.price != null ? esc(p.price_text || p.price) : "—"}</span>
+          ${p.list_price ? `<span class="strike">${esc(p.list_price)} ${esc(p.currency)}</span>` : ""}
+          ${p.discount ? `<span class="pill ok">${esc(p.discount)}</span>` : ""}
+        </div>
+        <div>
+          ${p.rating != null ? `<span class="pill">★ ${p.rating}</span>` : ""}
+          ${p.reviews_count != null ? `<span class="pill">${p.reviews_count.toLocaleString()} ratings</span>` : ""}
+          <span class="pill ${p.in_stock ? "ok" : "bad"}">${esc(p.availability || (p.in_stock ? "In stock" : "Unknown"))}</span>
+        </div>
+        ${p.seller ? `<div style="margin-top:8px"><span class="muted">Sold by:</span> ${esc(p.seller)}</div>` : ""}
+        ${p.best_sellers_rank ? `<div><span class="muted">BSR:</span> ${esc(p.best_sellers_rank)}</div>` : ""}
+        ${p.categories?.length ? `<div><span class="muted">Category:</span> ${p.categories.map(esc).join(" › ")}</div>` : ""}
+        ${p.about_this_item?.length ? `<h4 style="margin:14px 0 4px">About this item <span class="muted" style="font-weight:400">(description)</span></h4><ul class="feat">${p.about_this_item.map(f => `<li>${esc(f)}</li>`).join("")}</ul>` : ""}
+      </div>
+    </div>
+    ${secs.length ? `<h3 style="margin:22px 0 8px">Product information</h3><div class="secs">${sectionsHtml}</div>` : ""}
+    ${p.features ? `<h3 style="margin:22px 0 8px">Product description <span class="muted" style="font-weight:400;font-size:13px">(features)</span></h3><p>${esc(p.features)}</p>` : ""}
+    <details><summary>Raw JSON</summary><pre>${esc(JSON.stringify(p, null, 2))}</pre></details>
+  </div>`;
+}
+
+// ---------- bulk ----------
+let chosen = null, poll = null;
+const drop = $("#drop"), fileIn = $("#file");
+drop.onclick = () => fileIn.click();
+drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); pick(e.dataTransfer.files[0]); };
+fileIn.onchange = () => pick(fileIn.files[0]);
+function pick(f) { if (!f) return; chosen = f; $("#fileName").innerHTML = `<strong>${esc(f.name)}</strong> (${(f.size/1024).toFixed(1)} KB)`; $("#uploadBtn").disabled = false; }
+
+$("#uploadBtn").onclick = async () => {
+  if (!chosen) return;
+  const fd = new FormData(); fd.append("file", chosen); fd.append("region", $("#region2").value);
+  $("#uploadBtn").disabled = true;
+  const r = await fetch("ui/bulk/upload", { method: "POST", body: fd });
+  const j = await r.json();
+  if (!r.ok) { alert(j.detail || "Upload failed"); $("#uploadBtn").disabled = false; return; }
+  if (j.invalid_values?.length) console.warn("Invalid values skipped:", j.invalid_values);
+  startPolling(j.job_id);
+};
+
+function startPolling(id) {
+  $("#jobCard").classList.remove("hidden");
+  $("#dlXlsx").href = `ui/jobs/${id}/download?format=xlsx`;
+  $("#dlJson").href = `ui/jobs/${id}/download?format=json`;
+  clearInterval(poll);
+  const tick = async () => {
+    const j = await (await fetch(`ui/jobs/${id}?include_results=true`)).json();
+    $("#bar").style.width = j.progress + "%";
+    $("#jobInfo").innerHTML = `<strong>Job ${j.job_id}</strong> · ${j.status} · ${j.done}/${j.total} done · <span style="color:var(--ok)">${j.ok} ok</span> · <span class="err">${j.failed} failed</span> · ${j.elapsed_s}s`;
+    $("#resTable tbody").innerHTML = j.results.map(p => `<tr>
+      <td><a href="${esc(p.url || "#")}" target="_blank">${esc(p.asin)}</a></td>
+      <td><span class="pill ${p.status === "ok" ? "ok" : "bad"}">${esc(p.status)}</span></td>
+      <td class="t">${esc(p.title || p.error || "")}</td>
+      <td>${esc(p.price_text ?? "")}</td><td>${p.rating ?? ""}</td><td>${p.reviews_count ?? ""}</td>
+      <td>${p.status === "ok" ? (p.in_stock ? "✓" : "✗") : ""}</td></tr>`).join("");
+    if (j.status === "completed") { clearInterval(poll); $("#uploadBtn").disabled = false; refreshStats(); }
+  };
+  tick(); poll = setInterval(tick, 1500);
+}
+
+// ---------- history ----------
+const when = iso => iso ? new Date(iso).toLocaleString() : "";
+async function loadHistory() {
+  const jr = await fetch("ui/history/jobs");
+  if (!jr.ok) { $("#jobsTable tbody").innerHTML = `<tr><td colspan="9" class="err">${esc((await jr.json()).detail)}</td></tr>`; return; }
+  const jobsList = await jr.json();
+  $("#jobsTable tbody").innerHTML = jobsList.map(j => `<tr>
+    <td>${esc(when(j.created_at))}</td><td>${esc(j.source)}</td><td>${esc(j.region.toUpperCase())}</td>
+    <td>${esc(j.file_name || "")}</td><td>${j.total}</td><td style="color:var(--ok)">${j.ok}</td><td class="err">${j.failed}</td>
+    <td>${esc(j.status)}</td>
+    <td style="white-space:nowrap"><a href="#" data-job="${esc(j.id)}" class="openjob">view</a> · <a href="ui/jobs/${esc(j.id)}/download?format=xlsx">excel</a></td></tr>`).join("")
+    || `<tr><td colspan="9" class="muted">Nothing saved yet - scrape something in the Single or Bulk tab.</td></tr>`;
+  document.querySelectorAll(".openjob").forEach(a => a.onclick = e => {
+    e.preventDefault(); document.querySelector('.tab[data-tab="bulk"]').click(); startPolling(a.dataset.job);
+  });
+  searchProducts();
+}
+async function searchProducts() {
+  const r = await fetch(`ui/history/products?limit=200&q=${encodeURIComponent($("#hq").value.trim())}&region=${$("#hregion").value}`);
+  if (!r.ok) return;
+  const d = await r.json();
+  $("#hcount").textContent = `${d.total} saved product(s)`;
+  $("#prodTable tbody").innerHTML = d.items.map(p => `<tr>
+    <td>${p.main_image ? `<img src="${esc(p.main_image)}" style="width:36px;height:36px;object-fit:contain">` : ""}</td>
+    <td><a href="#" class="openprod" data-asin="${esc(p.asin)}" data-region="${esc(p.region)}">${esc(p.asin)}</a></td>
+    <td>${esc(p.region.toUpperCase())}</td><td class="t">${esc((p.title || "").slice(0, 120))}</td><td>${esc(p.brand || "")}</td>
+    <td>${esc(p.price_text || "")}</td><td>${p.rating ?? ""}</td><td>${esc(when(p.scraped_at))}</td></tr>`).join("");
+  document.querySelectorAll(".openprod").forEach(a => a.onclick = async e => {
+    e.preventDefault();
+    const p = await (await fetch(`ui/history/products/${a.dataset.region}/${a.dataset.asin}`)).json();
+    document.querySelector('.tab[data-tab="single"]').click(); renderProduct(p);
+  });
+}
+$("#hsearch").onclick = searchProducts;
+$("#hq").onkeydown = e => { if (e.key === "Enter") searchProducts(); };
+</script>
+</body>
+</html>

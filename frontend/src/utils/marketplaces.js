@@ -57,15 +57,19 @@ export const REGIONS = [
   ['IN', 'India'], ['JP', 'Japan'], ['AU', 'Australia'], ['MX', 'Mexico'],
 ]
 
-// Storefronts Amazon answers for through the in-house page reader rather than
-// SP-API, because this account is only authorised for US and CA.
+// Storefronts Amazon answers for through the in-house page reader
+// (amazon-scrapping-tool) rather than SP-API, because this account is only
+// authorised for US and CA. Must match the backend's
+// AmazonScraperClient.DOMAIN_BY_COUNTRY minus amazon.scraper.sp-api-regions.
 //
-// Two consequences, both visible: the read takes about twenty seconds instead
-// of two, and the price is not the shelf price. Amazon prices by the visitor's
-// location, so a reader sitting in India is quoted an import price in rupees.
-// The backend converts it and flags it with priceEstimated and priceNote, which
-// EstimatedBadge shows beside the figure.
-const SCRAPED_REGIONS = new Set(['GB', 'DE', 'IN'])
+// Consequence, visible on screen: Amazon prices by the visitor's location, so a
+// reader outside the country may be shown a price in another currency (e.g.
+// rupees on amazon.co.uk). The backend then leaves the price out and says why in
+// priceNote, rather than record rupees as pounds.
+const SCRAPED_REGIONS = new Set([
+  'GB', 'DE', 'FR', 'IT', 'ES', 'NL', 'SE', 'PL', 'BE', 'TR',
+  'IN', 'JP', 'AU', 'SG', 'MX', 'BR', 'AE', 'SA', 'EG',
+])
 export const isScrapedRegion = (code) => SCRAPED_REGIONS.has(String(code || '').toUpperCase())
 
 // The storefront a saved price most likely came from, judged by its currency.

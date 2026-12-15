@@ -39,7 +39,7 @@ class AmazonScraperFallbackTest {
 
     AmazonScraperFallbackTest() {
         props.setEnabled(true);
-        props.setBaseUrl("http://192.168.10.189:5000");
+        props.setBaseUrl("http://192.168.10.189:8000");
     }
 
     private MarketplaceSearchRequest asinIn(String region) {
@@ -105,12 +105,30 @@ class AmazonScraperFallbackTest {
         }
 
         @Test
+        @DisplayName("the other European and Far East storefronts go to the scraper too")
+        void moreStorefronts() {
+            props.setApi("fastapi");
+            assertThat(search.handles(asinIn("FR"))).isTrue();
+            assertThat(search.handles(asinIn("JP"))).isTrue();
+            assertThat(search.handles(asinIn("AU"))).isTrue();
+        }
+
+        @Test
         @DisplayName("a marketplace the scraper does not serve is not attempted")
         void unsupportedStorefront() {
-            // France and Japan are neither authorised for SP-API nor offered by
-            // the scraper. Saying nothing beats answering from another country.
+            // South Africa is neither authorised for SP-API nor offered by the
+            // scraper. Saying nothing beats answering from another country.
+            props.setApi("fastapi");
+            assertThat(search.handles(asinIn("ZA"))).isFalse();
+        }
+
+        @Test
+        @DisplayName("the old Flask scraper is only asked for the five storefronts it knows")
+        void flaskStorefronts() {
+            props.setApi("flask");
+            assertThat(search.handles(asinIn("GB"))).isTrue();
             assertThat(search.handles(asinIn("FR"))).isFalse();
-            assertThat(search.handles(asinIn("JP"))).isFalse();
+            assertThat(search.handlesStorefront("JP")).isFalse();
         }
 
         @Test
@@ -267,11 +285,14 @@ class AmazonScraperFallbackTest {
             assertThat(AmazonScraperClient.domainFor("GB")).isEqualTo("co.uk");
             assertThat(AmazonScraperClient.domainFor("IN")).isEqualTo("in");
             assertThat(AmazonScraperClient.domainFor("US")).isEqualTo("com");
-            assertThat(AmazonScraperClient.domainFor("FR")).isNull();
+            assertThat(AmazonScraperClient.domainFor("FR")).isEqualTo("fr");
+            assertThat(AmazonScraperClient.domainFor("JP")).isEqualTo("co.jp");
+            assertThat(AmazonScraperClient.domainFor("ZA")).isNull();
 
             assertThat(AmazonScraperClient.countryForDomain("co.uk")).isEqualTo("GB");
             assertThat(AmazonScraperClient.countryForDomain("de")).isEqualTo("DE");
-            assertThat(AmazonScraperClient.countryForDomain("fr")).isNull();
+            assertThat(AmazonScraperClient.countryForDomain("fr")).isEqualTo("FR");
+            assertThat(AmazonScraperClient.countryForDomain("co.za")).isNull();
         }
 
         @Test

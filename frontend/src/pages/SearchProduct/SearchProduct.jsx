@@ -311,8 +311,8 @@ export default function SearchProduct() {
         <div className="field-note mb-3" style={{ maxWidth: 'none' }}>
           <FiAlertCircle size={15} />
           <span>
-            Reading the Amazon {storefrontLabel({ countryCode: form.region })} page — about
-            20 seconds. That storefront has no API access, so the page itself is read.
+            Reading the Amazon {storefrontLabel({ countryCode: form.region })} page — usually a
+            few seconds. That storefront has no API access, so the page itself is read.
           </span>
         </div>
       )}

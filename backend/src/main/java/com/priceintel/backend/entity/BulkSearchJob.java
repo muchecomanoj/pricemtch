@@ -34,9 +34,21 @@ import lombok.Setter;
 @Builder
 public class BulkSearchJob extends BaseEntity {
 
-    /** Job status. Mirrors the import vocabulary so both screens read alike. */
+    /**
+     * Job status. Mirrors the import vocabulary so both screens read alike.
+     *
+     * <p>PAUSED is unfinished: the rows not yet searched wait for a resume, and
+     * a restart leaves it paused rather than carrying on by itself. STOPPED is
+     * finished: the user ended the run early, its unsearched rows stay PENDING
+     * and a retry can still pick them up.</p>
+     */
     public enum Status {
-        PENDING, PROCESSING, COMPLETED, COMPLETED_WITH_ERRORS, FAILED
+        PENDING, PROCESSING, PAUSED, COMPLETED, COMPLETED_WITH_ERRORS, FAILED, STOPPED
+    }
+
+    /** A pause or stop the user asked for that the worker has not reached yet. */
+    public enum Action {
+        PAUSE, STOP
     }
 
     @Column(name = "tenant_id")
@@ -116,4 +128,13 @@ public class BulkSearchJob extends BaseEntity {
 
     @Column(name = "finished_at")
     private LocalDateTime finishedAt;
+
+    /**
+     * PAUSE or STOP while the worker is finishing the row in hand, else null.
+     *
+     * <p>Not stored: the request lives with the worker, and the screen reads it
+     * to show "Pausing…" or "Stopping…" until the status itself changes.</p>
+     */
+    @jakarta.persistence.Transient
+    private Action pendingAction;
 }

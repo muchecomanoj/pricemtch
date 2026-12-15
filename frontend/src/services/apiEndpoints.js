@@ -346,7 +346,10 @@ export const ENDPOINTS = {
     root: '/search/bulk',                                    // POST multipart ?judge&region&country&postalCode | GET ?page&size
     job: (id) => `/search/bulk/${id}`,                       // GET | DELETE (finished runs only)
     rows: (id) => `/search/bulk/${id}/rows`,                 // GET ?status&page&size
-    retry: (id) => `/search/bulk/${id}/retry`,               // POST -> 202 job (PENDING); ERROR rows only
+    retry: (id) => `/search/bulk/${id}/retry`,               // POST -> 202 job (PENDING); ERROR rows + a stopped run's unsearched rows
+    pause: (id) => `/search/bulk/${id}/pause`,               // POST -> job (PAUSED, or PROCESSING + pendingAction PAUSE)
+    resume: (id) => `/search/bulk/${id}/resume`,             // POST -> job (PENDING); also cancels a pending pause
+    stop: (id) => `/search/bulk/${id}/stop`,                 // POST -> job (STOPPED, or PROCESSING + pendingAction STOP)
     save: (jobId, rowId) => `/search/bulk/${jobId}/rows/${rowId}/save`,  // POST ?sku
   },
 

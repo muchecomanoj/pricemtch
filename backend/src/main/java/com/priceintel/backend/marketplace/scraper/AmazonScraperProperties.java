@@ -28,8 +28,13 @@ public class AmazonScraperProperties {
     /** Master switch. When false, an unauthorised region simply returns nothing. */
     private boolean enabled = false;
 
-    /** Base URL of the scraper service, e.g. {@code http://192.168.10.189:5000}. */
+    /** Base URL of the scraper service, e.g. {@code http://localhost:8000}. */
     private String baseUrl = "";
+
+    /** Paths are appended as "/api/...", so a trailing slash would double up. */
+    public void setBaseUrl(String baseUrl) {
+        this.baseUrl = baseUrl == null ? "" : baseUrl.trim().replaceAll("/+$", "");
+    }
 
     /**
      * Marketplaces the SP-API account is authorised for, which the scraper must
@@ -41,7 +46,28 @@ public class AmazonScraperProperties {
      */
     private List<String> spApiRegions = List.of("US", "CA");
 
+    /**
+     * Which scraper service sits at {@link #baseUrl}: {@code flask} (the
+     * original, {@code POST /api/product}) or {@code fastapi}
+     * ({@code GET /api/product/{asin}?region=uk}). They answer in different
+     * shapes; the FastAPI one is translated to the Flask shape on arrival.
+     */
+    private String api = "flask";
+
+    public boolean isFastApi() {
+        return "fastapi".equalsIgnoreCase(api == null ? "" : api.trim());
+    }
+
+    /**
+     * FastAPI only: calls allowed in flight at once. That service is concurrent
+     * and paces Amazon itself. The Flask one always gets one call at a time.
+     */
+    private int maxConcurrent = 4;
+
     private int connectTimeoutMs = 10_000;
+
+    /** Read timeout for one bulk request with wait=true: a whole batch of pages. */
+    private int bulkReadTimeoutMs = 600_000;
 
     /**
      * Read timeout. Their documentation asks for over 60s: every call launches a

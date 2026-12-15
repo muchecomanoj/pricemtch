@@ -54,7 +54,7 @@ public class DashboardController {
 
     @GetMapping("/summary/export")
     @Operation(summary = "The KPI tiles as a CSV file",
-            description = "The figures behind the tiles, for a spreadsheet. A blank change column means "
+            description = "The figures behind the tiles, for a spreadsheet. A b lank change column means "
                     + "there was no earlier period to compare with.")
     public ResponseEntity<byte[]> exportSummary() {
         byte[] csv = chartExportService.dashboardSummary();

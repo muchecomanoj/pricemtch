@@ -112,7 +112,7 @@ function differencesOf(product, form) {
     .map((f) => ({ field: f, current: product[f] ?? null, incoming: norm(form[f]), advisory: false }))
 }
 
-export default function BulkRow({ row: r, jobRegion }) {
+export default function BulkRow({ row: r, jobRegion, jobStatus }) {
   const qc = useQueryClient()
   const { notify } = useNotification()
   const [open, setOpen] = useState(false)
@@ -127,7 +127,11 @@ export default function BulkRow({ row: r, jobRegion }) {
   const rejected = parseListings(r.rejectedJson)
   const steps = parseSteps(r.stepsJson)
   const notSearched = r.status === 'ERROR'
-  const st = STATUS[r.status] || { tone: 'slate', label: r.status || 'Unknown' }
+  // A row still PENDING in a stopped run will not be reached; in a paused one
+  // it waits for Resume. "Waiting" would suggest it is about to run.
+  const st = r.status === 'PENDING' && jobStatus === 'STOPPED' ? { tone: 'orange', label: 'Not searched' }
+    : r.status === 'PENDING' && jobStatus === 'PAUSED' ? { tone: 'slate', label: 'Paused' }
+    : STATUS[r.status] || { tone: 'slate', label: r.status || 'Unknown' }
   // Written to be shown as-is; on an ERROR row it is the failed step's sentence.
   const message = r.message
   const { destination } = useDestination()

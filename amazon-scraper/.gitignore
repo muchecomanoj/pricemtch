@@ -1,0 +1,11 @@
+# secrets and machine-specific settings
+.env
+proxies*.txt
+backend/run-backend.ps1
+backend/run-backend-local.ps1
+# runtime data
+amazon_scraper.db
+server.log
+*.xlsx
+__pycache__/
+.venv/

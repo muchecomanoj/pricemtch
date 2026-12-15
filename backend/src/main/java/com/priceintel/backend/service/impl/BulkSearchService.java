@@ -1,5 +1,6 @@
 package com.priceintel.backend.service.impl;
 
+import java.time.LocalDateTime;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -211,7 +212,13 @@ public class BulkSearchService {
             // client's job exists is itself information.
             throw new ResourceNotFoundException("Bulk search job not found: " + jobId);
         }
+        job.setPendingAction(pendingOf(jobId));
         return job;
+    }
+
+    /** The pause or stop the worker has yet to reach, shown as "Pausing…". */
+    private BulkSearchJob.Action pendingOf(Long jobId) {
+        return processor == null ? null : processor.pendingRequest(jobId);
     }
 
     @Transactional(readOnly = true)
@@ -268,9 +275,11 @@ public class BulkSearchService {
     public Page<BulkSearchJob> history(int page, int size) {
         Pageable pageable = PageRequest.of(page, size);
         Long tenant = TenantContext.getTenantId();
-        return tenant == null
+        Page<BulkSearchJob> jobs = tenant == null
                 ? jobRepo.findAllByOrderByIdDesc(pageable)
                 : jobRepo.findByTenantIdOrderByIdDesc(tenant, pageable);
+        jobs.forEach(j -> j.setPendingAction(pendingOf(j.getId())));
+        return jobs;
     }
 
     /**
@@ -313,9 +322,10 @@ public class BulkSearchService {
     /**
      * Searches again the rows that could not be searched the first time.
      *
-     * <p>Only ERROR rows go back to PENDING: the worker skips everything else,
-     * so a row that found nothing keeps its answer and no quota is spent on it
-     * twice.</p>
+     * <p>ERROR rows go back to PENDING, and rows still PENDING — the ones a
+     * stopped run never reached — are searched too. The worker skips everything
+     * else, so a row that found nothing keeps its answer and no quota is spent
+     * on it twice.</p>
      */
     @Transactional
     public BulkSearchJob retryFailedRows(Long jobId) {
@@ -326,10 +336,15 @@ public class BulkSearchService {
                     + job.getProcessedRows() + " of " + job.getTotalRows()
                     + " row(s) done. Wait for it to finish before retrying.");
         }
+        if (job.getStatus() == BulkSearchJob.Status.PAUSED) {
+            throw new BadRequestException(
+                    "That search is paused. Resume it to search the remaining rows.");
+        }
 
         List<BulkSearchRow> failed = rowRepo.findByJobIdAndStatus(
                 jobId, BulkSearchRow.Status.ERROR);
-        if (failed.isEmpty()) {
+        int unsearched = rowRepo.findByJobIdAndStatus(jobId, BulkSearchRow.Status.PENDING).size();
+        if (failed.isEmpty() && unsearched == 0) {
             throw new BadRequestException(
                     "No rows failed in this search, so there is nothing to retry.");
         }
@@ -344,7 +359,10 @@ public class BulkSearchService {
         rowRepo.saveAll(failed);
 
         job.setStatus(BulkSearchJob.Status.PENDING);
-        job.setMessage("Retrying " + failed.size() + " failed row(s).");
+        job.setMessage(unsearched == 0
+                ? "Retrying " + failed.size() + " failed row(s)."
+                : "Searching " + (failed.size() + unsearched) + " row(s): "
+                        + failed.size() + " failed, " + unsearched + " not searched yet.");
         job.setFinishedAt(null);
         // Set now rather than at the worker's first flush, so the progress bar
         // does not sit at 100% while the rows wait their turn.
@@ -352,8 +370,132 @@ public class BulkSearchService {
         job.setErrorRows(0);
         jobRepo.save(job);
 
-        log.info("Retrying {} failed row(s) of bulk search job {}", failed.size(), jobId);
+        log.info("Retrying {} failed and {} unsearched row(s) of bulk search job {}",
+                failed.size(), unsearched, jobId);
         startAfterCommit(jobId);
+        return job;
+    }
+
+    // ---------- pause, resume, stop ----------
+    //
+    // Deliberately not @Transactional. While a run is PROCESSING the worker
+    // saves its own copy of the job, and a transaction here would flush this
+    // copy back on commit: landing just after the worker's last save, it would
+    // put a finished run back to PROCESSING for good. Reading the job detached
+    // and saving only when the worker is not holding it avoids that.
+
+    /**
+     * Pauses a run once the row being searched is done.
+     *
+     * <p>A queued run is paused at once. A running one is asked to pause and
+     * comes back with {@code pendingAction: PAUSE} — the worker finishes the row
+     * in hand first, so the screen shows "Pausing…" until the status changes.
+     * Already paused is not an error; a finished run cannot be paused.</p>
+     */
+    public BulkSearchJob pause(Long jobId) {
+        BulkSearchJob job = get(jobId);
+        switch (job.getStatus()) {
+            case PAUSED -> {
+                job.setMessage("That search is already paused.");
+                return job;
+            }
+            case PENDING -> {
+                // Also asked of the worker, in case it is picking the job up
+                // this very moment and is about to mark it PROCESSING.
+                processor.request(jobId, BulkSearchJob.Action.PAUSE);
+                job.setStatus(BulkSearchJob.Status.PAUSED);
+                job.setMessage("Paused before it started. Resume to search its "
+                        + (job.getTotalRows() - job.getProcessedRows()) + " row(s).");
+                jobRepo.save(job);
+            }
+            case PROCESSING -> {
+                if (job.getPendingAction() == BulkSearchJob.Action.STOP) {
+                    throw new BadRequestException("That search is already stopping.");
+                }
+                processor.request(jobId, BulkSearchJob.Action.PAUSE);
+                job.setPendingAction(BulkSearchJob.Action.PAUSE);
+                // Returned, not stored: the worker owns the job's message now.
+                job.setMessage("Pausing — the row being searched finishes first.");
+            }
+            default -> throw new BadRequestException(
+                    "That search has already finished, so there is nothing to pause.");
+        }
+        log.info("Pause requested for bulk search job {}", jobId);
+        return job;
+    }
+
+    /**
+     * Carries a paused run on from the first row it has not searched.
+     *
+     * <p>Rows already searched are skipped by the worker, so nothing is
+     * searched twice. Resuming a run that has not reached its pause yet simply
+     * withdraws the pause.</p>
+     */
+    public BulkSearchJob resume(Long jobId) {
+        BulkSearchJob job = get(jobId);
+        if (job.getStatus() == BulkSearchJob.Status.PROCESSING) {
+            if (job.getPendingAction() == BulkSearchJob.Action.STOP) {
+                throw new BadRequestException("That search is stopping and cannot be resumed.");
+            }
+            processor.clearRequest(jobId);
+            job.setPendingAction(null);
+            job.setMessage("Carrying on — the pause was cancelled.");
+            return job;
+        }
+        if (job.getStatus() != BulkSearchJob.Status.PAUSED) {
+            throw new BadRequestException("Only a paused search can be resumed.");
+        }
+        processor.clearRequest(jobId);
+        int left = job.getTotalRows() - job.getProcessedRows();
+        job.setStatus(BulkSearchJob.Status.PENDING);
+        job.setFinishedAt(null);
+        job.setMessage("Resuming — " + left + " row(s) left to search.");
+        jobRepo.save(job);
+        log.info("Resuming bulk search job {} ({} row(s) left)", jobId, left);
+        startAfterCommit(jobId);
+        return job;
+    }
+
+    /**
+     * Ends a run early, keeping every result it already has.
+     *
+     * <p>The rows not reached stay PENDING and are shown as not searched; Retry
+     * picks them up later if they are wanted after all. A paused or queued run
+     * stops at once; a running one once the row in hand is done.</p>
+     */
+    public BulkSearchJob stop(Long jobId) {
+        BulkSearchJob job = get(jobId);
+        switch (job.getStatus()) {
+            case STOPPED -> {
+                job.setMessage("That search is already stopped.");
+                return job;
+            }
+            case PENDING, PAUSED -> {
+                if (job.getStatus() == BulkSearchJob.Status.PENDING) {
+                    // As with pause: covers the worker picking it up right now.
+                    processor.request(jobId, BulkSearchJob.Action.STOP);
+                } else {
+                    processor.clearRequest(jobId);
+                }
+                int left = job.getTotalRows() - job.getProcessedRows();
+                job.setStatus(BulkSearchJob.Status.STOPPED);
+                job.setFinishedAt(LocalDateTime.now());
+                job.setMessage(String.format(
+                        "Stopped after %d of %d row(s): %d found a match, %d found nothing, "
+                                + "%d failed, %d not searched.",
+                        job.getProcessedRows(), job.getTotalRows(), job.getFoundRows(),
+                        job.getEmptyRows(), job.getErrorRows(), left));
+                jobRepo.save(job);
+            }
+            case PROCESSING -> {
+                processor.request(jobId, BulkSearchJob.Action.STOP);
+                job.setPendingAction(BulkSearchJob.Action.STOP);
+                job.setMessage("Stopping — the row being searched finishes first.");
+            }
+            default -> throw new BadRequestException(
+                    "That search has already finished, so there is nothing to stop.");
+        }
+        log.info("Stop requested for bulk search job {}", jobId);
         return job;
     }
 

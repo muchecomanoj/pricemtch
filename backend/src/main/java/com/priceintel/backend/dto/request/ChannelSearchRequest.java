@@ -122,6 +122,18 @@ public class ChannelSearchRequest {
      */
     private boolean judge;
 
+    /**
+     * The caller knows nothing about the product but its ASIN, so Amazon
+     * returning that very ASIN settles it and no AI review is made.
+     *
+     * <p>The two-pack and renewed cases above need a title or brand to compare
+     * with. Without one, the reference is filled in from the listing itself and
+     * the model compares it with its own copy: on 282 bulk rows it approved all
+     * 280 Amazon hits, at about 1.5s each. Set by the bulk worker, never by a client.</p>
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private boolean asinOnly;
+
     /** Whether unpriced results should be dropped. Defaults to true. */
     private Boolean requirePrice;
 

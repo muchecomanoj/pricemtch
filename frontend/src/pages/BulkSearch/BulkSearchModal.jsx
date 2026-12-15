@@ -14,10 +14,10 @@ import { errorMessage } from '../../services/apiError'
 // that one creates products and never calls a marketplace. Mixing them up
 // silently fills the catalogue with rows nobody reviewed.
 
-// ~3 rows a minute, set by the AI token budget. Told BEFORE the upload — a
-// 100-row file runs for over half an hour, and finding that out afterwards is
-// how someone ends up sitting on a progress bar waiting for it to hurry up.
-const ROWS_PER_MIN = 3
+// Told BEFORE the upload, so nobody sits on a progress bar waiting for it to
+// hurry up. Measured 15 Dec 2026: 303 rows with eBay and the AI review ran at 36
+// a minute. Rows with only an ASIN skip both and are several times faster.
+const ROWS_PER_MIN = 30
 const MAX_ROWS = 500
 // As on the search form: without a region, a UK-only file is looked for in the
 // US and Canada, and every row comes back "Nothing matched".
@@ -122,8 +122,8 @@ export default function BulkSearchModal({ show, onClose, destination, onStarted 
         <div className="field-note field-note--warn mt-2" style={{ maxWidth: 'none' }}>
           <FiAlertTriangle size={15} />
           <span>
-            Amazon is read from its public product pages in this region. Rows take longer, and
-            prices are estimates or may be missing.
+            Amazon is read from its public product pages in this region. A price may be
+            missing when Amazon shows it in another currency because of the reader&apos;s location.
           </span>
         </div>
       )}
@@ -144,8 +144,8 @@ export default function BulkSearchModal({ show, onClose, destination, onStarted 
               </>
             ) : (
               <>
-                <strong>Around {ROWS_PER_MIN} rows a minute.</strong> This runs in the background,
-                so you can leave the page and come back to it.
+                <strong>Around {ROWS_PER_MIN} rows a minute</strong>, faster when the file only has
+                ASINs. This runs in the background, so you can leave the page and come back to it.
               </>
             )}
           </span>

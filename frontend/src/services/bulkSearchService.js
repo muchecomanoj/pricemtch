@@ -16,8 +16,12 @@ const EMPTY_PAGE = { content: [], totalElements: 0, totalPages: 0, number: 0, si
 
 // Statuses that mean the job is still working, so polling should continue.
 export const RUNNING = ['PENDING', 'PROCESSING']
-// Statuses a run can be deleted from. The backend refuses the rest.
-export const FINISHED = ['COMPLETED', 'COMPLETED_WITH_ERRORS', 'FAILED']
+// Statuses that mean the run is over. STOPPED is a run the user ended early:
+// its results stay, and Retry can still search the rows it never reached.
+export const FINISHED = ['COMPLETED', 'COMPLETED_WITH_ERRORS', 'FAILED', 'STOPPED']
+// Statuses a run can be deleted from. The backend refuses the rest. A paused
+// run has no worker holding it, so it can go too.
+export const DELETABLE = [...FINISHED, 'PAUSED']
 
 // matchesJson / rejectedJson / stepsJson arrive as JSON STRINGS, unlike the single-search
 // response where the same data is a real array. A row whose blob will not parse
@@ -78,6 +82,26 @@ export const bulkSearchService = {
   async retry(id) {
     if (USE_MOCK) return { id, status: 'PENDING' }
     return (await api.post(ENDPOINTS.bulkSearch.retry(id))).data
+  },
+
+  // Pause / resume / stop. Each answers 200 with the job and a message meant
+  // to be shown. Pause and stop on a RUNNING job are not instant: the job comes
+  // back still PROCESSING with pendingAction PAUSE or STOP while the row in
+  // hand finishes, and the status changes on a later poll. 400 when the run is
+  // already past the point where the action makes sense.
+  async pause(id) {
+    if (USE_MOCK) return { id, status: 'PAUSED' }
+    return (await api.post(ENDPOINTS.bulkSearch.pause(id))).data
+  },
+
+  async resume(id) {
+    if (USE_MOCK) return { id, status: 'PENDING' }
+    return (await api.post(ENDPOINTS.bulkSearch.resume(id))).data
+  },
+
+  async stop(id) {
+    if (USE_MOCK) return { id, status: 'STOPPED' }
+    return (await api.post(ENDPOINTS.bulkSearch.stop(id))).data
   },
 
   async rows(id, { status, page = 0, size = 25 } = {}) {

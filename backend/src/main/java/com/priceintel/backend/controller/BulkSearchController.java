@@ -149,6 +149,48 @@ public class BulkSearchController {
                 job.getMessage()));
     }
 
+    @PostMapping("/{jobId}/pause")
+    @PreAuthorize(WRITE_ROLES)
+    @Operation(summary = "Pause a running search; resume it later from where it stopped",
+            description = "Results so far are kept and the rows not yet searched wait.\n\n"
+                    + "**Not instant.** A queued run comes back `status: PAUSED` straight away. A "
+                    + "running one comes back still PROCESSING with `pendingAction: PAUSE`: the row "
+                    + "being searched finishes first (usually seconds; up to about a minute if a "
+                    + "scraper batch is being read). Show \"Pausing…\" while `pendingAction` is set "
+                    + "and keep polling — the status turns PAUSED on its own.\n\n"
+                    + "A paused run stays paused across a restart. **400** on a finished run, with "
+                    + "a message written to be shown.")
+    public ResponseEntity<ApiResponse<BulkSearchJob>> pause(@PathVariable Long jobId) {
+        BulkSearchJob job = service.pause(jobId);
+        return ResponseEntity.ok(ApiResponse.success(job, job.getMessage()));
+    }
+
+    @PostMapping("/{jobId}/resume")
+    @PreAuthorize(WRITE_ROLES)
+    @Operation(summary = "Carry a paused search on from the first row not yet searched",
+            description = "Rows already searched are not searched again. Returns the job at "
+                    + "`status: PENDING`; poll it as after an upload.\n\n"
+                    + "Called while a pause is still pending (`pendingAction: PAUSE`), it cancels the "
+                    + "pause and the run simply carries on. **400** for any run that is not paused.")
+    public ResponseEntity<ApiResponse<BulkSearchJob>> resume(@PathVariable Long jobId) {
+        BulkSearchJob job = service.resume(jobId);
+        return ResponseEntity.ok(ApiResponse.success(job, job.getMessage()));
+    }
+
+    @PostMapping("/{jobId}/stop")
+    @PreAuthorize(WRITE_ROLES)
+    @Operation(summary = "End a search early, keeping the results it already has",
+            description = "Ends as `status: STOPPED`, which is finished: it can be deleted, and "
+                    + "**Retry** searches the rows it never reached (they stay PENDING, shown as not "
+                    + "searched) along with any that failed.\n\n"
+                    + "A queued or paused run stops at once. A running one comes back with "
+                    + "`pendingAction: STOP` and stops once the row in hand is done — show "
+                    + "\"Stopping…\" meanwhile. **400** on a run that already finished.")
+    public ResponseEntity<ApiResponse<BulkSearchJob>> stop(@PathVariable Long jobId) {
+        BulkSearchJob job = service.stop(jobId);
+        return ResponseEntity.ok(ApiResponse.success(job, job.getMessage()));
+    }
+
     @DeleteMapping("/{jobId}")
     @PreAuthorize(WRITE_ROLES)
     @Operation(summary = "Delete one finished search from the history",
@@ -158,7 +200,7 @@ public class BulkSearchController {
                     + "confirmation, because it is the first thing anyone will ask.\n\n"
                     + "A run that is still PENDING or PROCESSING returns **400**: the background "
                     + "worker is writing to its rows. The message names how far along it is, and "
-                    + "is written to be shown. Offer delete only on COMPLETED, "
+                    + "is written to be shown. Offer delete only on COMPLETED, STOPPED, PAUSED, "
                     + "COMPLETED_WITH_ERRORS and FAILED runs.\n\n"
                     + "Returns 200 with a `message` written to be shown as a toast — it names the "
                     + "file, the rows removed and the fact that saved products remain. Deleting a "

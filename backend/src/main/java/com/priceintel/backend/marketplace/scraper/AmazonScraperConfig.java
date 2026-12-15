@@ -23,4 +23,17 @@ public class AmazonScraperConfig {
         ClientHttpRequestFactory factory = ClientHttpRequestFactories.get(settings);
         return RestClient.builder().requestFactory(factory).build();
     }
+
+    /**
+     * For {@code POST /api/bulk} with {@code wait=true}, which holds the
+     * connection open until a whole batch is read — minutes, not seconds, for
+     * 25 pages the service has not cached.
+     */
+    @Bean("amazonScraperBulkRestClient")
+    public RestClient amazonScraperBulkRestClient(AmazonScraperProperties props) {
+        ClientHttpRequestFactorySettings settings = ClientHttpRequestFactorySettings.DEFAULTS
+                .withConnectTimeout(Duration.ofMillis(props.getConnectTimeoutMs()))
+                .withReadTimeout(Duration.ofMillis(props.getBulkReadTimeoutMs()));
+        return RestClient.builder().requestFactory(ClientHttpRequestFactories.get(settings)).build();
+    }
 }

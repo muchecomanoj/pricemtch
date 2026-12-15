@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query'
 import {
   FiUploadCloud, FiArrowRight, FiAlertCircle, FiCheckCircle, FiClock, FiTrash2, FiRefreshCw,
+  FiPause, FiPlay, FiSquare,
 } from 'react-icons/fi'
 import PageHeader from '../../components/common/PageHeader'
 import Card from '../../components/common/Card'
@@ -13,7 +14,7 @@ import { useRetryCooldown } from '../../hooks/useRetryCooldown'
 import { SkeletonRows } from '../../components/common/Skeleton'
 import BulkSearchModal from './BulkSearchModal'
 import BulkRow from './BulkRow'
-import { bulkSearchService, RUNNING, FINISHED } from '../../services/bulkSearchService'
+import { bulkSearchService, RUNNING, FINISHED, DELETABLE } from '../../services/bulkSearchService'
 import { useDestination } from '../../hooks/useDestination'
 import { useAuth, useWriteLock } from '../../context/AuthContext'
 import { useNotification } from '../../context/NotificationContext'
@@ -48,7 +49,22 @@ const jobName = (j, fallback) => {
 const JOB_TONE = {
   COMPLETED: 'green', COMPLETED_WITH_ERRORS: 'orange',
   FAILED: 'red', PROCESSING: 'blue', PENDING: 'slate',
+  PAUSED: 'purple', STOPPED: 'red',
 }
+
+// The pill reads what is happening, including a pause or stop the worker has
+// not reached yet — otherwise the click looks ignored for the few seconds it
+// takes the row in hand to finish.
+const jobPill = (j) => {
+  if (j?.pendingAction === 'PAUSE') return { tone: 'purple', label: 'PAUSING…' }
+  if (j?.pendingAction === 'STOP') return { tone: 'red', label: 'STOPPING…' }
+  return { tone: JOB_TONE[j?.status] || 'slate', label: j?.status }
+}
+
+// Rows a stopped run never reached. They are still PENDING on the server, and
+// Retry searches them along with any that failed.
+const unreached = (j) => (j?.status === 'STOPPED'
+  ? Math.max(0, (j.totalRows ?? 0) - (j.processedRows ?? 0)) : 0)
 
 function Stat({ label, value, hint, tone }) {
   return (
@@ -157,7 +173,42 @@ export default function BulkSearch() {
       qc.invalidateQueries({ queryKey: ['bulkSearchJob', jobId] })
     },
   })
-  const canRetry = !!job?.errorRows && FINISHED.includes(job.status) && can('MANAGE_PRODUCTS')
+  const retryCount = (job?.errorRows ?? 0) + unreached(job)
+  const canRetry = retryCount > 0 && FINISHED.includes(job?.status) && can('MANAGE_PRODUCTS')
+
+  // Pause / resume / stop. The answer is written into the cache so the pill
+  // and buttons change at once; a pause or stop on a running job comes back
+  // with pendingAction set ("Pausing…") and polling carries on until the
+  // worker reaches it. The backend's message is shown, as it says which.
+  const control = useMutation({
+    mutationFn: (action) => bulkSearchService[action](jobId),
+    onSuccess: (j) => {
+      if (j) qc.setQueryData(['bulkSearchJob', jobId], (old) => ({ ...(old || {}), ...j }))
+      if (j?.message) notify.success(j.message)
+      qc.invalidateQueries({ queryKey: ['bulkSearchRows', jobId] })
+      qc.invalidateQueries({ queryKey: ['bulkSearchHistory'] })
+    },
+    // 400 when the run moved on meanwhile (it finished, or another tab paused
+    // it). Re-reading the job puts the buttons right.
+    onError: (e) => {
+      notify.error(errorMessage(e, 'That could not be done.'))
+      qc.invalidateQueries({ queryKey: ['bulkSearchJob', jobId] })
+    },
+  })
+  const paused = job?.status === 'PAUSED'
+  const pending = job?.pendingAction
+  const canControl = can('MANAGE_PRODUCTS') && (running || paused)
+
+  const onStop = async () => {
+    const left = Math.max(0, (job.totalRows ?? 0) - (job.processedRows ?? 0))
+    const ok = await confirm({
+      title: 'Stop this search?',
+      text: `The ${job.processedRows ?? 0} row${job.processedRows === 1 ? '' : 's'} already searched keep their results. `
+        + `The other ${left} won't be searched — you can still run them later with Retry.`,
+      confirmText: 'Stop search',
+    })
+    if (ok) control.mutate('stop')
+  }
 
   const onDeleteJob = async (j) => {
     const ok = await confirm({
@@ -199,7 +250,7 @@ export default function BulkSearch() {
                       style={{ minWidth: 0 }}>
                     <div className="flex-grow-1" style={{ minWidth: 0 }}>
                       <div className="d-flex align-items-center flex-wrap gap-2">
-                        <span className={`mr-pill mr-pill--${JOB_TONE[j.status] || 'slate'}`}>{j.status}</span>
+                        <span className={`mr-pill mr-pill--${jobPill(j).tone}`}>{jobPill(j).label}</span>
                         <span className="fw-semibold">{jobName(j, `Job #${j.id}`)}</span>
                       </div>
                       <div className="text-muted small mt-1">
@@ -210,8 +261,8 @@ export default function BulkSearch() {
                     </div>
                     <FiArrowRight className="flex-shrink-0" />
                     </Link>
-                    {/* Finished runs only: the backend refuses a running one. */}
-                    {can('MANAGE_PRODUCTS') && FINISHED.includes(j.status) && (
+                    {/* Finished or paused runs only: the backend refuses a running one. */}
+                    {can('MANAGE_PRODUCTS') && DELETABLE.includes(j.status) && (
                       <button type="button" className="icon-btn flex-shrink-0" title="Delete this search"
                         disabled={removeJob.isPending} onClick={() => onDeleteJob(j)} {...writeLock}>
                         <FiTrash2 />
@@ -229,7 +280,7 @@ export default function BulkSearch() {
             title={jobName(job, `Job #${jobId}`)}
             subtitle={job?.judge === false ? 'AI review was skipped — every listing needs checking by hand' : undefined}
             actions={job && (
-              <span className={`mr-pill mr-pill--${JOB_TONE[job.status] || 'slate'}`}>{job.status}</span>
+              <span className={`mr-pill mr-pill--${jobPill(job).tone}`}>{jobPill(job).label}</span>
             )}>
             {jobQ.isLoading ? <SkeletonRows rows={2} /> : !job ? (
               <div className="alert alert-danger py-2 small mb-0">That job could not be loaded.</div>
@@ -246,10 +297,52 @@ export default function BulkSearch() {
                   {/* Not merged with failures: nothing matched is a bad
                       identifier to fix, not a request to retry. */}
                   <Stat label="Nothing matched" value={job.emptyRows} hint="searched — no match or no price" />
-                  <Stat label="Not searched" value={job.errorRows} hint="couldn't reach the marketplace — retry" tone={job.errorRows ? 'text-warning-emphasis' : ''} />
+                  <Stat label="Not searched" value={retryCount}
+                    hint={unreached(job) ? `${unreached(job)} skipped by stop, ${job.errorRows ?? 0} failed — retry` : "couldn't reach the marketplace — retry"}
+                    tone={retryCount ? 'text-warning-emphasis' : ''} />
                 </div>
 
                 {job.message && <div className="text-muted small mt-3">{job.message}</div>}
+
+                {/* Pause / Resume / Stop. Neither pause nor stop is instant: the
+                    row being searched finishes first, so the button says
+                    "Pausing…" until the status changes. Resume while a pause is
+                    still pending simply cancels it. */}
+                {canControl && (
+                  <div className="d-flex flex-wrap align-items-center gap-2 mt-3">
+                    {running && pending !== 'PAUSE' && (
+                      <Button write variant="outline-secondary" size="sm" icon={FiPause}
+                        loading={control.isPending && control.variables === 'pause'}
+                        disabled={control.isPending || pending === 'STOP'}
+                        onClick={() => control.mutate('pause')}>
+                        Pause
+                      </Button>
+                    )}
+                    {running && pending === 'PAUSE' && (
+                      <Button variant="outline-secondary" size="sm" icon={FiPause} disabled>Pausing…</Button>
+                    )}
+                    {(paused || pending === 'PAUSE') && (
+                      <Button write variant="primary" size="sm" icon={FiPlay}
+                        loading={control.isPending && control.variables === 'resume'}
+                        disabled={control.isPending}
+                        onClick={() => control.mutate('resume')}>
+                        Resume
+                      </Button>
+                    )}
+                    <Button write variant="outline-danger" size="sm" icon={FiSquare}
+                      loading={control.isPending && control.variables === 'stop'}
+                      disabled={control.isPending || pending === 'STOP'}
+                      onClick={onStop}>
+                      {pending === 'STOP' ? 'Stopping…' : 'Stop'}
+                    </Button>
+                    <span className="text-muted small">
+                      {pending === 'STOP' ? 'Stopping once the row being searched is done.'
+                        : pending === 'PAUSE' ? 'Pausing once the row being searched is done.'
+                        : paused ? 'Resume carries on from the next row — nothing is searched twice.'
+                        : 'Pause to carry on later, or stop if you don’t need the rest. Results so far are kept either way.'}
+                    </span>
+                  </div>
+                )}
 
                 {/* The count is in the button so the scale of what it starts is
                     plain — "Retry 235 failed rows", not a bare "Retry". */}
@@ -260,21 +353,27 @@ export default function BulkSearch() {
                       onClick={() => retry.mutate()}>
                       {cooldown.secondsLeft > 0
                         ? `Retry again in ${cooldown.secondsLeft}s`
-                        : `Retry ${job.errorRows} failed row${job.errorRows === 1 ? '' : 's'}`}
+                        : unreached(job) > 0
+                          ? `Search ${retryCount} remaining row${retryCount === 1 ? '' : 's'}`
+                          : `Retry ${job.errorRows} failed row${job.errorRows === 1 ? '' : 's'}`}
                     </Button>
                     <span className="text-muted small">
                       {cooldown.secondsLeft > 0
                         ? 'These rows were refused again. If Amazon is blocking us, retrying straight away gets the same answer.'
-                        : 'Only the rows that couldn’t be searched run again. Rows that found nothing keep their result.'}
+                        : unreached(job) > 0
+                          ? 'Searches the rows this run never reached, plus any that failed. Rows already searched keep their result.'
+                          : 'Only the rows that couldn’t be searched run again. Rows that found nothing keep their result.'}
                     </span>
                   </div>
                 )}
 
                 <div className="field-note mt-3" style={{ maxWidth: 'none' }}>
-                  {running ? <FiClock size={15} /> : <FiCheckCircle size={15} />}
+                  {running || paused ? <FiClock size={15} /> : <FiCheckCircle size={15} />}
                   <span>
                     {running
                       ? 'Still searching — rows appear here as they finish, and this keeps running if you leave the page.'
+                      : paused ? 'Paused — the remaining rows wait until you resume. This stays paused even if the server restarts.'
+                      : job.status === 'STOPPED' ? 'Stopped early.'
                       : 'Finished.'}{' '}
                     <strong>Nothing has been added to your catalogue.</strong> Open a row and use
                     Add to catalog on the listings you want.
@@ -301,7 +400,7 @@ export default function BulkSearch() {
               ) : (
                 <div className="d-flex flex-column gap-2">
                   {rows.map((r) => (
-                    <BulkRow key={r.id} row={r} jobRegion={job?.region} />
+                    <BulkRow key={r.id} row={r} jobRegion={job?.region} jobStatus={job?.status} />
                   ))}
                 </div>
               )}

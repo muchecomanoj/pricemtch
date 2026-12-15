@@ -55,7 +55,7 @@ public class AmazonScraperSearch {
         String country = Storefront.normalise(request.getRegion());
         return country != null
                 && !props.isSpApiRegion(country)
-                && AmazonScraperClient.domainFor(country) != null;
+                && AmazonScraperClient.serves(country, props.isFastApi());
     }
 
     /**
@@ -74,7 +74,7 @@ public class AmazonScraperSearch {
         String country = Storefront.normalise(storefront);
         return country != null
                 && !props.isSpApiRegion(country)
-                && AmazonScraperClient.domainFor(country) != null;
+                && AmazonScraperClient.serves(country, props.isFastApi());
     }
 
     /** Listing details for a storefront SP-API cannot read. */
