@@ -6,7 +6,7 @@ import MarketplaceLogo from '../common/MarketplaceLogo'
 import ProductDraftFields from './ProductDraftFields'
 import { ItemIdentifiers } from '../common/ListingCells'
 import { scoreTone, looksLikeMatch, conflictLine } from '../../utils/listingToProduct'
-import { REGIONS, mpLabel, shortItemId } from '../../utils/marketplaces'
+import { REGIONS, mpLabel, shortItemId, isTrackable } from '../../utils/marketplaces'
 import { formatCurrency } from '../../utils/format'
 import { KEYS, LABEL, GROUP_PREVIEW, rowKey } from './addProductHelpers'
 
@@ -68,9 +68,8 @@ function ListingRow({ r, showMarket = false, selection }) {
       </div>
       <div className="text-end flex-shrink-0" style={{ minWidth: 118 }}>
         {r.price == null ? (
-          <span className="text-muted" style={{ fontSize: 11 }}
-            title="Amazon prices by the visitor's location, so this storefront quotes an import price rather than its shelf price.">
-            no price from this region
+          <span className="text-muted" style={{ fontSize: 11 }}>
+            no price found
           </span>
         ) : (
           <>
@@ -84,13 +83,16 @@ function ListingRow({ r, showMarket = false, selection }) {
           </>
         )}
       </div>
-      <label className="d-flex align-items-center gap-1 small text-muted flex-shrink-0 mb-0"
-        style={{ cursor: 'pointer', maxWidth: 150 }}
-        title="Attach this listing to the new product and follow its price">
-        <input type="checkbox" className="form-check-input mt-0"
-          checked={competitors.has(id)} onChange={() => toggleCompetitor(r)} />
-        <span>Add as competitor</span>
-      </label>
+      {/* Web shops can be the product's source, but nothing can follow their price. */}
+      {isTrackable(r) && (
+        <label className="d-flex align-items-center gap-1 small text-muted flex-shrink-0 mb-0"
+          style={{ cursor: 'pointer', maxWidth: 150 }}
+          title="Attach this listing to the new product and follow its price">
+          <input type="checkbox" className="form-check-input mt-0"
+            checked={competitors.has(id)} onChange={() => toggleCompetitor(r)} />
+          <span>Add as competitor</span>
+        </label>
+      )}
       {/* The page itself, because a title and a score do not settle "is this
           my product?" — the photo and the variant on the listing do, and
           that decision is the whole of this step. */}
@@ -108,7 +110,7 @@ function ListingRow({ r, showMarket = false, selection }) {
 // Step 1 — what to look for, and where.
 export function FindStep({
   value, idKey, autoKey, onValueChange, onKeyChange, onClear, onSearch,
-  markets, setMarkets, marketplaces, region, setRegion,
+  markets, setMarkets, region, setRegion,
 }) {
   return (
         <>
@@ -146,10 +148,10 @@ export function FindStep({
               <label className="form-label" htmlFor="ap-market">Marketplace</label>
               <select id="ap-market" className="form-select form-select-sm" value={markets[0] || ''}
                 onChange={(e) => setMarkets(e.target.value ? [e.target.value] : [])}>
-                <option value="">All connected</option>
-                {marketplaces.map((code) => <option key={code} value={code}>{mpLabel(code)}</option>)}
+                <option value="">Whole web</option>
+                <option value="EBAY">{mpLabel('EBAY')} only</option>
               </select>
-              <div className="form-text">Channels to include</div>
+              <div className="form-text">Where to look</div>
             </div>
 
             <div className="search-scope__field">
@@ -158,16 +160,15 @@ export function FindStep({
                 onChange={(e) => setRegion(e.target.value)}>
                 {REGIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
               </select>
-              <div className="form-text">Which storefront to search</div>
+              <div className="form-text">Country to find prices in</div>
             </div>
           </div>
 
           <div className="field-note mt-3" style={{ maxWidth: 'none' }}>
             <FiInfo size={15} />
             <span>
-              An identifier search stops at the first marketplace that answers — an ASIN returns one
-              Amazon listing. A second search then runs on the name it returned, to find the same
-              product on the other marketplaces.
+              AI searches the web for this product, which usually takes 15 to 60 seconds. Only Amazon
+              and eBay listings can be followed as competitors afterwards.
             </span>
           </div>
         </>
@@ -177,12 +178,12 @@ export function FindStep({
 // Step 2 — which listing IS the product, and which are its competitors.
 // `selection` is { sourceKey, setSourceKey, competitors, toggleCompetitor, trackAll };
 // `view` is { expanded, toggleGroup, showRejected, setShowRejected }.
-export function PickStep({ allRows, groups, otherRejected, searchedAs, value, searching, selection, view }) {
+export function PickStep({ allRows, groups, otherRejected, searchedAs, value, selection, view }) {
   return (
         <>
           <p className="text-muted small mb-2">
             <strong>{allRows.filter(looksLikeMatch).length} of {allRows.length}</strong> look like
-            the same product and are ticked.{' '}
+            the same product. Any on Amazon or eBay are ticked.{' '}
             The <strong>selected</strong> listing supplies the title and identifiers.
             Tick <strong>Add as competitor</strong> on any listing whose price should be followed.
             Scores here compare each listing with <strong>what you searched for</strong>; competitors
@@ -197,7 +198,8 @@ export function PickStep({ allRows, groups, otherRejected, searchedAs, value, se
           {groups.map(([code, rows]) => {
             const open = view.expanded.has(code)
             const visible = open ? rows : rows.slice(0, GROUP_PREVIEW)
-            const allTracked = rows.every((r) => selection.competitors.has(rowKey(r)))
+            const trackable = rows.filter(isTrackable)
+            const allTracked = trackable.every((r) => selection.competitors.has(rowKey(r)))
             const more = rows.length - GROUP_PREVIEW
             return (
               <div key={code} className="mb-3">
@@ -208,10 +210,12 @@ export function PickStep({ allRows, groups, otherRejected, searchedAs, value, se
                       {rows.length} listing{rows.length === 1 ? '' : 's'}
                     </span>
                   </div>
-                  <button type="button" className="btn btn-sm btn-link p-0 text-decoration-none"
-                    onClick={() => selection.trackAll(rows, !allTracked)}>
-                    {allTracked ? 'Untrack all' : 'Add all as competitors'}
-                  </button>
+                  {trackable.length > 0 && (
+                    <button type="button" className="btn btn-sm btn-link p-0 text-decoration-none"
+                      onClick={() => selection.trackAll(rows, !allTracked)}>
+                      {allTracked ? 'Untrack all' : 'Add all as competitors'}
+                    </button>
+                  )}
                 </div>
                 <div className="d-flex flex-column gap-1">
                   {visible.map((r) => <ListingRow key={rowKey(r)} r={r} selection={selection} />)}
@@ -225,16 +229,6 @@ export function PickStep({ allRows, groups, otherRejected, searchedAs, value, se
               </div>
             )
           })}
-
-          {/* An identifier search ends at the first marketplace that answers,
-              so this is where the others appear — found by name, which is the
-              only thing an ASIN and an eBay listing share. */}
-          {searching && (
-            <div className="text-muted small d-flex align-items-center gap-2">
-              <span className="spinner-border spinner-border-sm" role="status" aria-hidden="true" />
-              Searching the other marketplaces by name…
-            </div>
-          )}
 
           {/* Shown, not hidden: the judge turns down the right listing often
               enough that folding these away strands anyone whose product is a
@@ -254,7 +248,7 @@ export function PickStep({ allRows, groups, otherRejected, searchedAs, value, se
             </div>
           )}
 
-          {allRows.length === 0 && !searching && (
+          {allRows.length === 0 && (
             <div className="text-muted small">
               Nothing came back. Go back and try a barcode or the product name, or enter the
               details by hand.

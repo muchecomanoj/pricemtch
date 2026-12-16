@@ -14,6 +14,7 @@ import {
   conditionOf, identifiersOf, suggestSku, primaryIdentifier, brandOf,
 } from '../../utils/listingToProduct'
 import { formatCurrency } from '../../utils/format'
+import { isTrackable } from '../../utils/marketplaces'
 import { errorMessage } from '../../services/apiError'
 
 // "This listing is a product I sell" — straight from a search result.
@@ -50,6 +51,7 @@ export default function SaveAsProductModal({ show, onClose, listing, decision, o
   })
 
   const [track, setTrack] = useState(true)
+  const canTrack = isTrackable(listing)
   const [done, setDone] = useState(null)
 
   const ids = identifiersOf(listing)
@@ -100,7 +102,7 @@ export default function SaveAsProductModal({ show, onClose, listing, decision, o
         ...ids,
       })
       let attached = false
-      if (track && listing?.marketplaceItemId) {
+      if (track && canTrack && listing?.marketplaceItemId) {
         try {
           await competitorListingService.attach(product.id, {
             marketplace: listing.marketplace,
@@ -148,7 +150,7 @@ export default function SaveAsProductModal({ show, onClose, listing, decision, o
           <p className="text-muted small mb-3">
             {done.attached
               ? 'Added, with this listing tracked as a competitor from now on.'
-              : track
+              : track && canTrack
                 ? 'Added. The listing could not be tracked as a competitor — usually a pack-size or condition rule. Add it from the product page to see why.'
                 : 'Added. Nothing is being compared against it yet.'}
           </p>
@@ -200,13 +202,20 @@ export default function SaveAsProductModal({ show, onClose, listing, decision, o
 
           {/* Ticked by default: a product with nothing attached produces no
               market statistics, no margin and no recommendations. */}
-          <label className="draft-panel draft-panel__head mb-0" htmlFor="sap-track"
-            style={{ cursor: 'pointer' }}>
-            <input className="form-check-input mt-0" type="checkbox" id="sap-track"
-              checked={track} onChange={(e) => setTrack(e.target.checked)} />
-            <span>Also track this listing as a competitor</span>
-            <span className="draft-panel__hint">Its price is recorded from now on</span>
-          </label>
+          {canTrack ? (
+            <label className="draft-panel draft-panel__head mb-0" htmlFor="sap-track"
+              style={{ cursor: 'pointer' }}>
+              <input className="form-check-input mt-0" type="checkbox" id="sap-track"
+                checked={track} onChange={(e) => setTrack(e.target.checked)} />
+              <span>Also track this listing as a competitor</span>
+              <span className="draft-panel__hint">Its price is recorded from now on</span>
+            </label>
+          ) : (
+            <div className="text-muted small">
+              This is a web shop, so its price can&apos;t be followed. Only Amazon and eBay
+              listings can be tracked as competitors.
+            </div>
+          )}
         </div>
       )}
     </Modal>

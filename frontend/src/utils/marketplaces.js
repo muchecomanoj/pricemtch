@@ -2,7 +2,7 @@
 // (per-tenant) Marketplaces views, so labels and status logic stay in one place.
 
 // Friendly names for the codes the API returns (AMAZON, EBAY, KEEPA, WEB, …).
-const MP_LABEL = { AMAZON: 'Amazon', EBAY: 'eBay', KEEPA: 'Amazon (Keepa)', WALMART: 'Walmart', WEB: 'Open Web' }
+const MP_LABEL = { AMAZON: 'Amazon', EBAY: 'eBay', KEEPA: 'Amazon (Keepa)', WALMART: 'Walmart', WEB: 'Web shop' }
 
 // eBay's Browse API returns a composite item id — v1|318811936051|0 — made of
 // the encoding-scheme version, the real item number, and the variation id
@@ -29,6 +29,11 @@ export function shortItemId(id) {
   if (!m) return id
   return m[2] === '0' ? m[1] : `${m[1]} · variant ${m[2]}`
 }
+
+// Whether we can follow a listing's price later. The AI web search also finds
+// ordinary shops, and nothing reads those again: a price check only knows how
+// to ask Amazon and eBay.
+export const isTrackable = (r) => ['AMAZON', 'EBAY'].includes(String(r?.marketplace || '').toUpperCase())
 
 export const mpLabel = (code) =>
   MP_LABEL[code] || (code ? code[0] + code.slice(1).toLowerCase() : '—')

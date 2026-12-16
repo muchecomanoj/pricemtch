@@ -182,6 +182,29 @@ public class OpenAiProperties {
         return isConfigured() && webSearchModel != null && !webSearchModel.isBlank();
     }
 
+    /**
+     * The model that finds products on the web for single and bulk search. Needs
+     * OpenAI itself: the other providers have no Responses API web search.
+     */
+    private String productSearchModel = "gpt-5.4-mini";
+
+    /** Most tool calls the model may make for one product. Each web search is charged. */
+    private int productSearchMaxSearches = 8;
+
+    /** Rows of one bulk file searched at the same time. */
+    private int productSearchConcurrency = 20;
+
+    /** Longest wait for one product. Measured at 15-60 seconds; the screen gives up at 120. */
+    private int productSearchTimeoutMs = 110_000;
+
+    /** Sites whose prices are never used, without "https://". */
+    private java.util.List<String> productSearchBlockedDomains = new java.util.ArrayList<>();
+
+    public boolean isProductSearchAvailable() {
+        return isConfigured() && productSearchModel != null && !productSearchModel.isBlank()
+                && provider() == com.priceintel.backend.constants.AiProvider.OPENAI;
+    }
+
     /** Which provider the base URL points at — for the audit trail. */
     public com.priceintel.backend.constants.AiProvider provider() {
         return com.priceintel.backend.constants.AiProvider.fromBaseUrl(baseUrl);

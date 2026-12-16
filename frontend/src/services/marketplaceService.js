@@ -4,22 +4,9 @@ import { normalizeAsinLookup, EMPTY_ASIN_LOOKUP } from './productService'
 import { mockResponse } from '../mock/mockHelper'
 import { MARKETPLACES } from '../constants'
 
-// What the search is allowed to cost in wall-clock, from the backend's measured
-// figures. All three exceed the global 20s, so the call always carries its own.
-//
-//   plain           60s   channel calls only
-//   judged          90s   + an AI pass over every candidate
-//   with an image  120s   + a vision model describing the photo (~15s)
-//
-// Sized per request rather than pinned at the ceiling: a plain search that is
-// going to fail should not sit for two minutes first.
-//
-// All raised by 30s for the Amazon page reader: an ASIN search on a storefront
-// SP-API is not authorised for (GB, DE, IN) is read from the page instead, and
-// that alone takes about twenty seconds. The old 60s judged ceiling cut those
-// off just as they were answering.
-// Room for the backend to answer with its own error. A bounded UK lookup is
-// ~45s, but a cut-off here reads as "offline" and hides the backend's reason.
+// How long to wait for a search. It is an AI web search of 15-60 seconds, and the
+// backend gives up at 110 (openai.product-search-timeout-ms), so waiting a little
+// longer lets its own error through. A photo is described first, which adds ~15s.
 const searchTimeout = ({ image }) => (image ? 150000 : 120000)
 
 // The listing reads fall back to the same page reader on those storefronts, and

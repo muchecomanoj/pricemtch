@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import ItemPriceHistory from '../../components/common/ItemPriceHistory'
 import ItemRecentChanges from '../../components/common/ItemRecentChanges'
-import { mpLabel } from '../../utils/marketplaces'
+import { mpLabel, isTrackable } from '../../utils/marketplaces'
 import { formatCurrency } from '../../utils/format'
 
 // Price history without leaving the search.
@@ -25,7 +25,7 @@ export default function MatchPriceHistory({ matches, rivals }) {
     return [...(matches || []), ...(rivals || [])]
       .filter((m) => {
         const key = `${m.marketplace}:${m.marketplaceItemId}`
-        if (!m.marketplaceItemId || seen.has(key)) return false
+        if (!isTrackable(m) || !m.marketplaceItemId || seen.has(key)) return false
         seen.add(key)
         return true
       })

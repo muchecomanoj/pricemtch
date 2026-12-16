@@ -32,18 +32,8 @@ const KEYS = [
 ]
 const keyMeta = (k) => KEYS.find((x) => x.key === k) || KEYS[0]
 
-// How many listings to bring back, PER MARKETPLACE — with Amazon and eBay both
-// enabled, 12 means up to 24 listings and roughly 20 seconds of judging at the
-// backend's measured ~1.4 listings a second. A default people wait through.
-//
-// Raising it still works: the judge runs in batches of 40 up to a total of 120,
-// so asking for more returns more. Anything past that total is still fetched
-// and still unjudged, which is said out loud rather than capped — fetching 200
-// and silently checking 120 is the one outcome worth preventing.
+// The most shops to report for one product. The backend caps it at 20.
 const DEFAULT_MAX = 12
-const JUDGE_TOTAL = 120
-// The backend's measured judging rate, for the "this will take a while" line.
-const PER_SECOND = 1.4
 
 // US by default, because that is the storefront the connector actually reads
 // unless told otherwise. "Any region" left the backend to choose and the
@@ -101,7 +91,7 @@ function hintFor(key, valType, parsing) {
 }
 
 export default function SearchForm({
-  form, setForm, markets, setMarkets, channelCodes, onSearch, busy, onReset,
+  form, setForm, markets, setMarkets, onSearch, busy, onReset,
   destination, setDestination,
 }) {
   const [parsing, setParsing] = useState(false)
@@ -176,15 +166,6 @@ export default function SearchForm({
     }
   }
 
-  // Amazon's Product Pricing API takes a marketplace id, not an address —
-  // there is no parameter to pass a postcode to — so the adapter ignores the
-  // destination entirely. eBay accepts it (contextualLocation) and it genuinely
-  // changes the delivery costs that come back. The field is therefore real, but
-  // only for one channel, and the label has to say which.
-  const amazonOnly = markets.length === 1 && markets[0] === 'AMAZON'
-  // maxResults is per channel, so what it costs depends on how many are in
-  // play — "all connected" means every enabled one.
-  const channels = markets.length || channelCodes.length || 1
 
   const refined = Boolean(
     form.region !== DEFAULT_REGION || markets.length || form.image
@@ -256,28 +237,6 @@ export default function SearchForm({
             </span>
           )}
 
-          {form.key === 'ITEM_ID' && markets.includes('AMAZON') && (
-            <span className="d-inline-flex align-items-start gap-1 small">
-              <FiAlertCircle size={14} className="flex-shrink-0 mt-1" style={{ color: 'var(--warning)' }} />
-              Amazon has no item ID — use ASIN for Amazon. This search will only find eBay listings.
-            </span>
-          )}
-
-          {/* Per marketplace, so the number typed is not the number returned
-              whenever more than one channel is searched. */}
-          {channels > 1 && form.maxResults > 0 && (
-            <span className="text-muted small">
-              Up to {form.maxResults * channels} listings across {channels} marketplaces — about{' '}
-              {Math.round((form.maxResults * channels) / PER_SECOND)}s of judging.
-            </span>
-          )}
-
-          {form.maxResults * channels > JUDGE_TOTAL && (
-            <span className="d-inline-flex align-items-start gap-1 small">
-              <FiAlertCircle size={14} className="flex-shrink-0 mt-1" style={{ color: 'var(--warning)' }} />
-              Only the first {JUDGE_TOTAL} get a verdict — the rest come back unchecked.
-            </span>
-          )}
         </div>
       </form>
 
@@ -288,7 +247,7 @@ export default function SearchForm({
             which is why a clear shot of a branded product works and an
             unbranded object gives "black digital watch" and hundreds of hits. */}
         <p className="text-muted small mb-2">
-          We describe your photo, then search the marketplaces for what we see. Works best on a
+          We describe your photo, then search the web for what we see. Works best on a
           clear photo of a recognisable product. Limited to about two image searches a minute.
         </p>
         {readOnly ? (
@@ -313,17 +272,17 @@ export default function SearchForm({
             onChange={(e) => { setAutoRegion(false); set({ region: e.target.value }) }}>
             {REGIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
-          <div className="form-text">Which storefront to search</div>
+          <div className="form-text">Country to find prices in</div>
         </div>
 
         <div className="search-scope__field">
           <label className="form-label" htmlFor="f-market">Marketplace</label>
           <select id="f-market" className="form-select form-select-sm" value={markets[0] || ''}
             onChange={(e) => setMarkets(e.target.value ? [e.target.value] : [])}>
-            <option value="">All connected</option>
-            {channelCodes.map((code) => <option key={code} value={code}>{mpLabel(code)}</option>)}
+            <option value="">Whole web</option>
+            <option value="EBAY">{mpLabel('EBAY')} only</option>
           </select>
-          <div className="form-text">Channels to include</div>
+          <div className="form-text">Where to look</div>
         </div>
 
         {/* Where it ships TO. Without this a landed price is a number with no
@@ -337,7 +296,7 @@ export default function SearchForm({
             {REGIONS.filter(([v]) => v).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
           <div className="form-text">
-            {amazonOnly ? 'Amazon ignores this — eBay only' : 'eBay delivery costs'}
+            Used on product and listing pages, not by this search
           </div>
         </div>
 
@@ -352,7 +311,7 @@ export default function SearchForm({
             value={destination?.postalCode || ''}
             onChange={(e) => setDestination({ postalCode: e.target.value })} />
           <div className="form-text">
-            {amazonOnly ? 'No effect on Amazon' : "Sharpens eBay's estimate"}
+            Used with the country
           </div>
         </div>
 

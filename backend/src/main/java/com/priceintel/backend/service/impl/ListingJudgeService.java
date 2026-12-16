@@ -110,9 +110,6 @@ public class ListingJudgeService {
     /** Marks a listing the model never saw. */
     static final String RULES = "RULES";
 
-    /** Marks a listing confirmed by its exact ASIN, without the model. */
-    static final String ASIN_LOOKUP = "ASIN_LOOKUP";
-
     /** {@link Verdicts#unavailableReason()} when no AI provider is configured. */
     public static final String NOT_CONFIGURED = "NOT_CONFIGURED";
 
@@ -167,35 +164,6 @@ public class ListingJudgeService {
     public Verdicts judge(ChannelSearchRequest request, List<SearchResultItem> items,
             String marketplace) {
         return judgeListings(reference(request), toListings(items, marketplace));
-    }
-
-    /**
-     * The listings as confirmed matches when every one is the Amazon page of the
-     * ASIN asked for; empty when any is not, and the caller should have them judged.
-     *
-     * <p>Only for a search that knew nothing but the ASIN: see
-     * {@link ChannelSearchRequest#isAsinOnly()}.</p>
-     */
-    public List<MatchedListing> confirmedByAsin(String asin, List<SearchResultItem> items,
-            String marketplace) {
-        if (asin == null || asin.isBlank() || items.isEmpty()) {
-            return List.of();
-        }
-        List<MatchedListing> listings = toListings(items, marketplace);
-        boolean exact = listings.stream().allMatch(l -> "AMAZON".equalsIgnoreCase(l.getMarketplace())
-                && asin.trim().equalsIgnoreCase(l.getMarketplaceItemId()));
-        if (!exact) {
-            return List.of();
-        }
-        listings.forEach(l -> {
-            l.setDecision("MATCH");
-            l.setScore(100);
-            l.setConfidence(1.0);
-            l.setMatchedAttributes(List.of("asin"));
-            l.setReason("This is the Amazon page for the ASIN you gave.");
-            l.setJudgedBy(ASIN_LOOKUP);
-        });
-        return listings;
     }
 
     private List<MatchedListing> toListings(List<SearchResultItem> items, String marketplace) {

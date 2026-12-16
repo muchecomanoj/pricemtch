@@ -8,7 +8,7 @@ import Button from '../../components/common/Button'
 import AttachToProductModal from '../MarketplaceTools/AttachToProductModal'
 import SaveAsProductModal from '../../components/products/SaveAsProductModal'
 import { ItemIdentifiers, EstimatedBadge, itemCurrency, PriceNote } from '../../components/common/ListingCells'
-import { shortItemId, listingPath } from '../../utils/marketplaces'
+import { shortItemId, listingPath, isTrackable } from '../../utils/marketplaces'
 import ProviderError, { isProviderError, isUnpriced, Unpriced, ServedElsewhere, UnpricedCount } from './ProviderError'
 import { scoreTone } from '../../utils/listingToProduct'
 import { useAuth } from '../../context/AuthContext'
@@ -27,6 +27,10 @@ const DECISION = {
   EQUIVALENT: { tone: 'blue', label: 'Equivalent — different condition or pack' },
   UNCERTAIN: { tone: 'orange', label: 'Unsure' },
   NOT_MATCH: { tone: 'red', label: 'Not a match' },
+  // Same brand and kind of product, in another style, size or colour.
+  SIMILAR: { tone: 'blue', label: 'Similar product' },
+  // The right product, but out of stock, in another currency or without a price.
+  NOT_USABLE: { tone: 'slate', label: 'Same product, price not usable' },
 }
 const decisionOf = (d) => DECISION[d] || { tone: 'slate', label: d || 'Unjudged' }
 
@@ -130,7 +134,7 @@ export function JudgedRow({ r, onSave, onAddToCatalog, onFindSimilar, similarBus
         <div className="fw-semibold clamp-2 mt-2">{r.title || 'Untitled listing'}</div>
         <div className="text-muted small mt-1 d-flex flex-wrap gap-2">
           {/* The marketplace name moved to the logo at the top of the card. */}
-          {r.marketplaceItemId && (
+          {isTrackable(r) && r.marketplaceItemId && (
             <span className="font-monospace" title={r.marketplaceItemId}>
               {shortItemId(r.marketplaceItemId)}
             </span>
@@ -155,9 +159,8 @@ export function JudgedRow({ r, onSave, onAddToCatalog, onFindSimilar, similarBus
               </>
             )
             : (
-              <span className="text-muted small"
-                title="Amazon prices by the visitor's location, so this storefront quotes an import price rather than its shelf price.">
-                Price unavailable from this region
+              <span className="text-muted small">
+                No price found
               </span>
             )}
           {r.shipping > 0 && (
@@ -214,7 +217,7 @@ export function JudgedRow({ r, onSave, onAddToCatalog, onFindSimilar, similarBus
               Add to catalog
             </Button>
           )}
-          {onSave && r.marketplaceItemId && (
+          {onSave && isTrackable(r) && r.marketplaceItemId && (
             <Button write variant="light" icon={FiBookmark} onClick={() => onSave(r)}
               title="Attach it to one of your products as a competitor">
               Save as competitor
@@ -234,13 +237,13 @@ export function JudgedRow({ r, onSave, onAddToCatalog, onFindSimilar, similarBus
               Find competitors
             </Button>
           )}
-          {r.marketplaceItemId && readOnly && (
+          {isTrackable(r) && r.marketplaceItemId && readOnly && (
             // The listing page reads the marketplace live, which a lapsed plan
             // no longer covers — so it is shown, locked, rather than a link
             // that opens onto a refused request.
             <Button write size="sm" variant="light">Sellers &amp; history</Button>
           )}
-          {r.marketplaceItemId && !readOnly && (
+          {isTrackable(r) && r.marketplaceItemId && !readOnly && (
             <Link className="btn btn-sm btn-light d-inline-flex align-items-center gap-1"
               // An ASIN is one product, so this card is the only result there
               // can be. The several sellers competing ON it live on the detail
@@ -253,7 +256,7 @@ export function JudgedRow({ r, onSave, onAddToCatalog, onFindSimilar, similarBus
           {r.url && (
             <a className="btn btn-sm btn-light d-inline-flex align-items-center gap-1"
               href={r.url} target="_blank" rel="noreferrer">
-              Open on marketplace <FiExternalLink size={13} />
+              {isTrackable(r) ? 'Open on marketplace' : 'Open the shop page'} <FiExternalLink size={13} />
             </a>
           )}
         </div>
@@ -397,8 +400,10 @@ export default function JudgedListings({
               // label has to follow the question that was actually asked.
               ? `${rejected.length} other product${rejected.length === 1 ? '' : 's'} in this market`
               : matches.length === 0
-                ? `We found ${rejected.length}, but none looks like your product`
-                : `${rejected.length} other listing${rejected.length === 1 ? '' : 's'} found — not judged a match`}
+                ? (rejected.some((r) => r.decision === 'NOT_USABLE')
+                  ? `We found ${rejected.length}, but none with a price you can use`
+                  : `We found ${rejected.length}, but none looks like your product`)
+                : `${rejected.length} similar or other listing${rejected.length === 1 ? '' : 's'} — not counted as your product`}
           </button>
           {/* Worth reading even on success: the conflicts tell you whether your
               title is wrong or the product simply is not sold here. */}

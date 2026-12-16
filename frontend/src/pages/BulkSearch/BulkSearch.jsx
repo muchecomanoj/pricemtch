@@ -14,6 +14,7 @@ import { useRetryCooldown } from '../../hooks/useRetryCooldown'
 import { SkeletonRows } from '../../components/common/Skeleton'
 import BulkSearchModal from './BulkSearchModal'
 import BulkRow from './BulkRow'
+import { useMinutesLeft, roughMinutes, secondsTaken, exactDuration, isPartTime } from './bulkTiming'
 import { bulkSearchService, RUNNING, FINISHED, DELETABLE } from '../../services/bulkSearchService'
 import { useDestination } from '../../hooks/useDestination'
 import { useAuth, useWriteLock } from '../../context/AuthContext'
@@ -74,6 +75,36 @@ function Stat({ label, value, hint, tone }) {
         <div className="fw-semibold small">{label}</div>
         {hint && <div className="text-muted" style={{ fontSize: 11 }}>{hint}</div>}
       </div>
+    </div>
+  )
+}
+
+// Time left while it runs, time taken once it is over.
+function RunTime({ job, readAt }) {
+  const minutesLeft = useMinutesLeft(job, readAt)
+  const took = FINISHED.includes(job.status) ? secondsTaken(job) : null
+  let text = null
+  if (took != null) {
+    const label = isPartTime(job) ? 'Last search took'
+      : job.status === 'STOPPED' ? 'Stopped after'
+      : job.status === 'FAILED' ? 'Failed after' : 'Completed in'
+    text = <>{label} <strong>{exactDuration(took)}</strong> · {formatDateTime(job.finishedAt)}</>
+  } else if (minutesLeft != null && !job.pendingAction) {
+    const finish = new Date(readAt + minutesLeft * 60000)
+      .toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+    text = (
+      <>
+        Estimated time left: <strong>{roughMinutes(minutesLeft)}</strong>
+        {job.status === 'PROCESSING' && <> · should finish around {finish}</>}
+        {job.status === 'PENDING' && ' · waiting to start'}
+        {job.status === 'PAUSED' && ' once resumed'}
+      </>
+    )
+  }
+  if (!text) return null
+  return (
+    <div className="d-flex align-items-center gap-2 small mb-2">
+      <FiClock size={15} className="flex-shrink-0" /><span>{text}</span>
     </div>
   )
 }
@@ -224,7 +255,7 @@ export default function BulkSearch() {
   return (
     <>
       <PageHeader title="Bulk Product Search"
-        subtitle="Search the marketplaces for a whole spreadsheet of products at once."
+        subtitle="Search the web for a whole spreadsheet of products at once."
         breadcrumb={[{ label: 'Home', to: '/dashboard' }, { label: 'Search', to: '/search' }, { label: 'Bulk' }]}
         actions={(
           <Button icon={FiUploadCloud} onClick={() => setUploading(true)}>Upload a file</Button>
@@ -238,8 +269,7 @@ export default function BulkSearch() {
           {historyQ.isLoading ? <SkeletonRows rows={4} />
             : (historyQ.data?.content?.length ?? 0) === 0 ? (
               <EmptyState icon={FiUploadCloud} title="No bulk searches yet"
-                message="Upload a spreadsheet of products and every row is searched against the
-                         marketplaces. Nothing is added to your catalogue — you save what you want
+                message="Upload a spreadsheet of products and AI searches the web for every row. Nothing is added to your catalogue — you save what you want
                          afterwards." />
             ) : (
               <div className="d-flex flex-column gap-2">
@@ -257,6 +287,8 @@ export default function BulkSearch() {
                         {j.totalRows} row{j.totalRows === 1 ? '' : 's'}
                         {' · '}{j.foundRows ?? 0} found · {j.emptyRows ?? 0} empty · {j.errorRows ?? 0} not searched
                         {j.startedAt && <> · {formatDateTime(j.startedAt)}</>}
+                        {FINISHED.includes(j.status) && !isPartTime(j) && secondsTaken(j) != null
+                          && <> · took {exactDuration(secondsTaken(j))}</>}
                       </div>
                     </div>
                     <FiArrowRight className="flex-shrink-0" />
@@ -286,6 +318,7 @@ export default function BulkSearch() {
               <div className="alert alert-danger py-2 small mb-0">That job could not be loaded.</div>
             ) : (
               <>
+                <RunTime key={job.id} job={job} readAt={jobQ.dataUpdatedAt} />
                 <div className="progress mb-3" style={{ height: 10 }}>
                   <div className={`progress-bar ${running ? 'progress-bar-striped progress-bar-animated' : ''}`}
                     style={{ width: `${job.totalRows ? Math.round((job.processedRows / job.totalRows) * 100) : 0}%` }} />
@@ -298,7 +331,7 @@ export default function BulkSearch() {
                       identifier to fix, not a request to retry. */}
                   <Stat label="Nothing matched" value={job.emptyRows} hint="searched — no match or no price" />
                   <Stat label="Not searched" value={retryCount}
-                    hint={unreached(job) ? `${unreached(job)} skipped by stop, ${job.errorRows ?? 0} failed — retry` : "couldn't reach the marketplace — retry"}
+                    hint={unreached(job) ? `${unreached(job)} skipped by stop, ${job.errorRows ?? 0} failed — retry` : "the search didn't answer — retry"}
                     tone={retryCount ? 'text-warning-emphasis' : ''} />
                 </div>
 
@@ -336,8 +369,8 @@ export default function BulkSearch() {
                       {pending === 'STOP' ? 'Stopping…' : 'Stop'}
                     </Button>
                     <span className="text-muted small">
-                      {pending === 'STOP' ? 'Stopping once the row being searched is done.'
-                        : pending === 'PAUSE' ? 'Pausing once the row being searched is done.'
+                      {pending === 'STOP' ? 'Stopping once the rows being searched are done.'
+                        : pending === 'PAUSE' ? 'Pausing once the rows being searched are done.'
                         : paused ? 'Resume carries on from the next row — nothing is searched twice.'
                         : 'Pause to carry on later, or stop if you don’t need the rest. Results so far are kept either way.'}
                     </span>
@@ -359,7 +392,7 @@ export default function BulkSearch() {
                     </Button>
                     <span className="text-muted small">
                       {cooldown.secondsLeft > 0
-                        ? 'These rows were refused again. If Amazon is blocking us, retrying straight away gets the same answer.'
+                        ? 'These rows were refused again. Retrying straight away usually gets the same answer.'
                         : unreached(job) > 0
                           ? 'Searches the rows this run never reached, plus any that failed. Rows already searched keep their result.'
                           : 'Only the rows that couldn’t be searched run again. Rows that found nothing keep their result.'}

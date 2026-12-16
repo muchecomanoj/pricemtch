@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { FiSearch, FiAlertCircle, FiPlus, FiUpload } from 'react-icons/fi'
+import { FiSearch, FiPlus, FiUpload } from 'react-icons/fi'
 import { useRecentSearches } from '../../hooks/useRecentSearches'
 import { isProviderError, isUnpriced } from './ProviderError'
 import PageHeader from '../../components/common/PageHeader'
@@ -16,15 +16,13 @@ import { RecentSearches, CatalogCard, ImageHitsCard } from './SearchResults'
 import SaveAsProductModal from '../../components/products/SaveAsProductModal'
 import { searchService, searchByImage } from '../../services/searchService'
 import { marketplaceService } from '../../services/marketplaceService'
-import { useMarketplaceCodes } from '../../hooks/useMarketplaces'
 import { useDestination } from '../../hooks/useDestination'
 import Modal from '../../components/common/Modal'
 import ProductForm from '../../components/forms/ProductForm'
 import { productService } from '../../services/productService'
 import { useAuth } from '../../context/AuthContext'
 import { useNotification } from '../../context/NotificationContext'
-import { mpLabel, isScrapedRegion, storefrontLabel } from '../../utils/marketplaces'
-import { alternateKey, KEY_LABEL, keywordLadder } from '../../utils/identifiers'
+import { alternateKey, KEY_LABEL } from '../../utils/identifiers'
 import { errorMessage } from '../../services/apiError'
 
 // Product discovery — FR-SRCH-001, FRD §13.1.
@@ -53,11 +51,6 @@ import { errorMessage } from '../../services/apiError'
 // onto amazon.com when the price was read from amazon.ca points at a different
 // listing at a different price, which is worse than no link.
 
-// Searches that resolve to exactly one product, and therefore always want a
-// keyword pass afterwards. TITLE and BRAND are already keyword searches, so
-// running a second one on their own result would just repeat them.
-const IDENTIFIER_KEYS = ['ASIN', 'UPC', 'EAN', 'GTIN', 'MPN', 'ITEM_ID', 'URL']
-
 export default function SearchProduct() {
   const [form, setForm] = useState(EMPTY_SEARCH)
   const [markets, setMarkets] = useState([])
@@ -69,7 +62,6 @@ export default function SearchProduct() {
   const [addingListing, setAddingListing] = useState(null)
   const [showTrace, setShowTrace] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
-  const { codes: channelCodes } = useMarketplaceCodes()
   // Deliberately NOT cleared by "Clear all": it is a standing preference, not
   // part of this particular query.
   const { destination, setDestination } = useDestination()
@@ -171,16 +163,8 @@ export default function SearchProduct() {
       if (cat.status === 'fulfilled' && cat.value) setCatalog(cat.value)
       if (img.status === 'fulfilled' && img.value) setImageHits(img.value)
 
-      // An identifier resolves to one product, which answers "what is this?"
-      // but never "what does it compete with?". The keyword pass runs straight
-      // after, on the title the marketplace just returned — the one string good
-      // enough to find rivals, and the reason this cannot start any earlier.
-      //
-      // Deliberately not awaited: the exact result is on screen immediately and
-      // the competitor card carries its own spinner underneath it.
       const found = ch.status === 'fulfilled' ? ch.value : null
       const seed = found?.matches?.[0] || found?.items?.[0]
-      if (IDENTIFIER_KEYS.includes(f.key) && seed?.title) findSimilar(seed, f)
 
       // Only a search that LOOKED and found nothing is worth re-asking as the
       // other identifier type. One that never reached the marketplace (or
@@ -205,73 +189,32 @@ export default function SearchProduct() {
     }
   }
 
-  // "What else is on the market?" — a second search on the title the marketplace
-  // returned, run under the exact result rather than over it.
-  //
-  // The identifier is dropped deliberately: keeping it would re-run the same
-  // exact lookup and return the same single product, which is the one result
-  // this exists to get away from. Region, markets, destination and result count
-  // all carry over, so the two searches are comparable.
+  // "What else is on the market?" — a second AI search, on the title that was
+  // found. Only when asked for: the first search already covers every shop, and
+  // each one is charged.
   const findSimilar = async (r, f = form) => {
+    if (!r.title) return
     lastSimilar.current = [r, f]
-    // Word by word, widest last. One query is a guess at how specific to be:
-    // the full title finds nothing because no rival writes it the same way,
-    // and two words find the wrong product. So it steps outwards and stops at
-    // the first query the marketplace answers at all.
-    //
-    // Only a COMPLETELY empty response widens it. Listings that came back and
-    // were judged not-a-match mean the market holds different products, and
-    // broadening then just returns more of them.
-    const ladder = keywordLadder(r.title)
-    if (!ladder.length) return
-
-    setRivals({ title: ladder[0], result: null })
+    setRivals({ title: r.title, result: null })
     setRivalsBusy(true)
+    requestAnimationFrame(() => {
+      rivalsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
     try {
-      requestAnimationFrame(() => {
-        rivalsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-      })
-
-      let last = null
-      const tried = []
-      for (const query of ladder) {
-        tried.push(query)
-        setRivals({ title: query, result: null, tried })
-        // The identifier is dropped deliberately: keeping it would re-run the
-        // same exact lookup and return the same single product.
-        const { channel: payload } = buildPayloads(
-          { ...f, key: 'TITLE', value: query, image: null }, markets, destination,
-        )
-        payload.judge = true
-        last = await marketplaceService.channelSearch(payload)
-        const anything = (last?.matches?.length || last?.rejected?.length || last?.items?.length)
-        // Unreachable is not empty: widening the query would only ask a
-        // marketplace that isn't answering again, and then report "nothing".
-        if (anything || isProviderError(last)) {
-          setRivals({ title: query, result: last, tried })
-          return
-        }
-      }
-      // Every step came back empty — report the widest attempt, since that is
-      // the one that proves the point.
-      setRivals({ title: tried[tried.length - 1], result: last, tried })
+      const { channel: payload } = buildPayloads(
+        { ...f, key: 'TITLE', value: r.title, image: null }, markets, destination,
+      )
+      payload.judge = true
+      setRivals({ title: r.title, result: await marketplaceService.channelSearch(payload) })
     } catch (e) {
       setRivals({
-        title: ladder[0],
+        title: r.title,
         result: { matches: [], rejected: [], message: errorMessage(e, 'The competitor search failed.') },
       })
     } finally {
       setRivalsBusy(false)
     }
   }
-
-  // Which channel produced the results — the waterfall stops at the first that
-  // succeeds, so it is the last step with a non-zero count.
-  // What the wait is going to cost, from the backend's measured ~1.4 listings
-  // a second. maxResults is PER marketplace, so the channel count multiplies it.
-  const channelsSearched = (markets.length ? markets : channelCodes).length || 1
-  const expectedListings = (form.maxResults || 40) * channelsSearched
-  const expectedSeconds = Math.max(5, Math.round(expectedListings / 1.4))
 
   const hitMarket = [...(channel?.steps || [])].reverse()
     .find((s) => s.resultCount > 0)?.marketplace || channel?.steps?.[0]?.marketplace
@@ -283,7 +226,7 @@ export default function SearchProduct() {
   return (
     <>
       <PageHeader title="Search Product"
-        subtitle="Find a product across your catalogue and the marketplaces in one search."
+        subtitle="Find a product in your catalogue and on the web in one search."
         breadcrumb={[{ label: 'Home', to: '/dashboard' }, { label: 'Search' }]} />
 
       {can('MANAGE_PRODUCTS') && (
@@ -304,23 +247,9 @@ export default function SearchProduct() {
           onSubmit={(v) => createProduct.mutate(v)} onCancel={() => setCreating(false)} />
       </Modal>
 
-      {/* Twenty seconds of silence reads as a hung page. An ASIN search on a
-          storefront SP-API is not authorised for is read from the Amazon page
-          instead, which is slow and worth saying out loud while it happens. */}
-      {busy && isScrapedRegion(form.region) && IDENTIFIER_KEYS.includes(form.key) && (
-        <div className="field-note mb-3" style={{ maxWidth: 'none' }}>
-          <FiAlertCircle size={15} />
-          <span>
-            Reading the Amazon {storefrontLabel({ countryCode: form.region })} page — usually a
-            few seconds. That storefront has no API access, so the page itself is read.
-          </span>
-        </div>
-      )}
-
       <SearchForm
         form={form} setForm={setForm}
         markets={markets} setMarkets={setMarkets}
-        channelCodes={channelCodes}
         destination={destination} setDestination={setDestination}
         onSearch={() => run()} busy={busy} onReset={reset}
       />
@@ -329,21 +258,18 @@ export default function SearchProduct() {
         <RecentSearches recent={recent} busy={busy} onRerun={rerun} onForget={forget} onClear={clearRecent} />
       )}
 
-      {/* A judged search at 40 per marketplace runs close to a minute, and the
-          old page showed nothing at all until it finished — a spinner on the
-          button, and otherwise a screen that looks broken. What it is doing and
-          roughly how long is the difference between waiting and reloading. */}
+      {/* Up to a minute of waiting, so say what is happening and how long. */}
       {busy && !channel && (
         <Card className="mt-3">
           <div className="d-flex align-items-center gap-3">
             <span className="spinner-border text-primary" role="status" aria-hidden="true" />
             <div>
               <div className="fw-semibold">
-                Searching {(markets.length ? markets : channelCodes).map(mpLabel).join(' and ') || 'the marketplaces'}…
+                Searching the web for this product…
               </div>
               <div className="text-muted small">
-                Up to {expectedListings} listings, each checked against what you typed — about{' '}
-                {expectedSeconds}s. Results appear as soon as the judging finishes.
+                AI is checking marketplaces, Google Shopping and online shops. This usually takes
+                15 to 60 seconds.
               </div>
             </div>
           </div>
@@ -364,9 +290,7 @@ export default function SearchProduct() {
       {rivals && (
         <div ref={rivalsRef}>
         <Card className="mt-3" title="Competitors"
-          subtitle={rivals.tried?.length > 1
-            ? `Searched for "${rivals.title}" — ${rivals.tried.slice(0, -1).map((t) => `"${t}"`).join(', ')} found nothing`
-            : `Searched by keyword for "${rivals.title}" — from the title the marketplace returned`}>
+          subtitle={`Searched the web for "${rivals.title}"`}>
           {rivalsBusy ? (
             <div className="text-center py-4">
               <span className="spinner-border spinner-border-sm text-primary me-2" />
@@ -402,7 +326,7 @@ export default function SearchProduct() {
       {!channel && !catalog && !busy && (
         <Card className="mt-3">
           <EmptyState icon={FiSearch} title="Run a search"
-            message="Enter any identifier, a title, a product URL or an image above. The marketplaces and your own
+            message="Enter any identifier, a title, a product URL or an image above. The web and your own
                      catalogue are searched together." />
         </Card>
       )}

@@ -5,16 +5,15 @@ import { FiChevronDown, FiChevronRight, FiArrowRight, FiAlertCircle } from 'reac
 import JudgedListings, { JudgedRow, saveAs } from '../SearchProduct/JudgedListings'
 import { buildPayloads } from '../SearchProduct/SearchForm'
 import Card from '../../components/common/Card'
+import Button from '../../components/common/Button'
 import SaveAsProductModal from '../../components/products/SaveAsProductModal'
 import AttachToProductModal from '../MarketplaceTools/AttachToProductModal'
 import ExistingProductDialog from './ExistingProductDialog'
 import { parseListings, parseSteps } from '../../services/bulkSearchService'
 import { ChannelTrace } from '../SearchProduct/SearchTrace'
-import { isProviderError } from '../SearchProduct/ProviderError'
 import { productService } from '../../services/productService'
 import { marketplaceService } from '../../services/marketplaceService'
 import { useDestination } from '../../hooks/useDestination'
-import { keywordLadder } from '../../utils/identifiers'
 import { primaryIdentifier, identifiersOf } from '../../utils/listingToProduct'
 import { useNotification } from '../../context/NotificationContext'
 import { errorMessage } from '../../services/apiError'
@@ -60,32 +59,14 @@ const UPDATABLE = ['title', 'brand', 'category', 'condition', 'ourPrice']
 // by an identifier only answered "what is this?" — one product.
 const isKeyword = (t) => !t || /TITLE|KEYWORD|QUERY|TEXT/i.test(t)
 
-// "What else is on the market?" — the same follow-up a single search runs
-// after an identifier hit (SearchProduct's findSimilar): a keyword search on
-// the title the marketplace returned, word by word and widest last, stopping
-// at the first query the marketplace answers at all. Only a completely empty
-// answer widens it; listings judged not-a-match mean the market holds
-// different products, and broadening then just returns more of them.
-//
-// `region` is the storefront the rivals are searched in, worked out by the
-// caller (see rivalRegion).
+// "What else is on the market?" — a second AI search, on the title that was
+// found, in the storefront `region` (see rivalRegion).
 async function findCompetitors(seed, region, destination) {
-  const ladder = keywordLadder(seed.title)
-  const tried = []
-  let last = null
-  for (const query of ladder) {
-    tried.push(query)
-    const { channel: payload } = buildPayloads(
-      { key: 'TITLE', value: query, region, image: null }, [], destination,
-    )
-    payload.judge = true
-    last = await marketplaceService.channelSearch(payload)
-    // Unreachable is not empty — stop, rather than widen and report "nothing".
-    if (last?.matches?.length || last?.rejected?.length || last?.items?.length || isProviderError(last)) {
-      return { title: query, result: last, tried }
-    }
-  }
-  return { title: tried[tried.length - 1] || seed.title, result: last, tried }
+  const { channel: payload } = buildPayloads(
+    { key: 'TITLE', value: seed.title, region, image: null }, [], destination,
+  )
+  payload.judge = true
+  return { title: seed.title, result: await marketplaceService.channelSearch(payload) }
 }
 
 // The storefront to look for rivals in, so they are priced in the same market
@@ -136,16 +117,14 @@ export default function BulkRow({ row: r, jobRegion, jobStatus }) {
   const message = r.message
   const { destination } = useDestination()
 
-  // Competitors for a row found by identifier, as a single search shows them.
-  // Run when the row is opened rather than for every row of the file — each
-  // is a judged marketplace search of up to a minute — and kept once found,
-  // so closing and reopening the row doesn't search again.
+  // Only when asked for: the row's own search already covers every shop, and
+  // each one is charged. Kept once found, so reopening the row is free.
   const seed = matches[0]
   const wantsRivals = !isKeyword(r.resolvedIdentifierType) && !!seed?.title
   const rivalsQ = useQuery({
     queryKey: ['bulkRivals', r.id],
     queryFn: () => findCompetitors(seed, rivalRegion(seed, r, jobRegion), destination),
-    enabled: open && wantsRivals,
+    enabled: false,
     staleTime: Infinity,
     gcTime: 30 * 60 * 1000,
     retry: false,
@@ -310,11 +289,8 @@ export default function BulkRow({ row: r, jobRegion, jobStatus }) {
           {/* ── Competitors for the product that was found ── */}
           {wantsRivals && (
             <Card className="mt-3" title="Competitors"
-              subtitle={rivalsQ.data
-                ? (rivalsQ.data.tried?.length > 1
-                  ? `Searched for "${rivalsQ.data.title}" — ${rivalsQ.data.tried.slice(0, -1).map((t) => `"${t}"`).join(', ')} found nothing`
-                  : `Searched by keyword for "${rivalsQ.data.title}" — from the title the marketplace returned`)
-                : 'A keyword search on the title the marketplace returned'}>
+              subtitle={rivalsQ.data ? `Searched the web for "${rivalsQ.data.title}"`
+                : 'A second web search, on the title that was found'}>
               {rivalsQ.isFetching ? (
                 <div className="text-center py-4">
                   <span className="spinner-border spinner-border-sm text-primary me-2" />
@@ -326,6 +302,10 @@ export default function BulkRow({ row: r, jobRegion, jobStatus }) {
                   <button type="button" className="btn btn-link btn-sm p-0 align-baseline"
                     onClick={() => rivalsQ.refetch()}>Try again</button>
                 </div>
+              ) : !rivalsQ.data ? (
+                <Button write variant="light" size="sm" onClick={() => rivalsQ.refetch()}>
+                  Find competitors
+                </Button>
               ) : (
                 // similarMode opens the rejected list and renames it: a listing
                 // that is NOT the same product is precisely what was asked for.

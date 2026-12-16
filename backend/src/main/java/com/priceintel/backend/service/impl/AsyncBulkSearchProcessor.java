@@ -6,21 +6,25 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.priceintel.backend.ai.OpenAiProperties;
 import com.priceintel.backend.dto.request.ChannelSearchRequest;
 import com.priceintel.backend.dto.request.Destination;
 import com.priceintel.backend.dto.response.ChannelSearchResponse;
 import com.priceintel.backend.entity.BulkSearchJob;
 import com.priceintel.backend.entity.BulkSearchRow;
-import com.priceintel.backend.marketplace.Marketplace;
-import com.priceintel.backend.marketplace.scraper.AmazonScraperSearch;
-import com.priceintel.backend.marketplace.scraper.ScraperBulkPrefetcher;
 import com.priceintel.backend.repository.BulkSearchJobRepository;
 import com.priceintel.backend.repository.BulkSearchRowRepository;
 import com.priceintel.backend.security.TenantContext;
@@ -29,17 +33,11 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * Runs a bulk marketplace search in the background, one row at a time.
+ * Runs a bulk product search in the background, several rows at a time.
  *
- * <h2>Why it is slow, and why that is correct</h2>
- * <p>Rows run sequentially rather than in parallel. Both providers meter by the
- * minute — Amazon returns 429s under burst, and judging costs ~2,400 tokens
- * against an 8,000/minute budget, so roughly three rows a minute. Firing rows
- * concurrently would not finish sooner; it would spend the same quota faster and
- * then fail, converting a slow success into a fast partial failure.</p>
- *
- * <p>The existing rate limiters inside the connectors and the AI gateway already
- * pace each call, so this loop simply lets them do it.</p>
+ * <p>Each row is one AI web search: 15-60 seconds of waiting, and no work here.
+ * So rows are searched side by side. One after another, 300 rows would take
+ * over two hours.</p>
  *
  * <h2>Isolation</h2>
  * <p>A row that fails is recorded and the run continues. A search that finds
@@ -60,25 +58,21 @@ public class AsyncBulkSearchProcessor {
     /** Persist progress this often, so the screen moves without a write per row. */
     private static final int PROGRESS_FLUSH_EVERY = 5;
 
-    /**
-     * Rows read from the scraper's bulk API in one go. Small enough that the
-     * progress bar keeps moving and a failed batch loses little; large enough
-     * that the scraper can work through the batch at its own pace.
-     */
-    static final int SCRAPER_BATCH = 25;
+    /** Rows searched side by side. One until configured, as in tests that build this by hand. */
+    private int rowsAtOnce = 1;
 
-    // Optional, and set rather than constructed, so a run without the FastAPI
-    // scraper (and the tests that build this class by hand) work as before.
-    private ScraperBulkPrefetcher prefetcher;
-    private AmazonScraperSearch scraperSearch;
+    @Autowired
+    void setRowsAtOnce(OpenAiProperties props) {
+        this.rowsAtOnce = Math.max(1, props.getProductSearchConcurrency());
+    }
 
     /**
      * Pauses and stops asked for while a job is running, by job id.
      *
      * <p>Held here rather than written to the job: the worker saves its own copy
      * of the job as it goes, and would overwrite a status written from outside.
-     * The worker reads this before each row and before each scraper batch, so a
-     * request takes effect once the row in hand is done. Lost on a restart,
+     * The worker reads this before each row, so a request takes effect once the
+     * rows in hand are done. Lost on a restart,
      * which only means a run that was about to pause carries on instead.</p>
      */
     private final Map<Long, BulkSearchJob.Action> requests = new ConcurrentHashMap<>();
@@ -96,13 +90,6 @@ public class AsyncBulkSearchProcessor {
     /** The pause or stop the worker has not reached yet, or null. */
     public BulkSearchJob.Action pendingRequest(Long jobId) {
         return requests.get(jobId);
-    }
-
-    @Autowired(required = false)
-    public void setScraperBatching(ScraperBulkPrefetcher prefetcher,
-                                   AmazonScraperSearch scraperSearch) {
-        this.prefetcher = prefetcher;
-        this.scraperSearch = scraperSearch;
     }
 
     @Async("importTaskExecutor")
@@ -142,31 +129,7 @@ public class AsyncBulkSearchProcessor {
         long started = System.currentTimeMillis();
 
         try {
-            BulkSearchJob.Action halted = null;
-            for (int i = 0; i < rows.size(); i++) {
-                BulkSearchRow row = rows.get(i);
-                // Checked before the batch read as well as the row, so a pause
-                // does not first wait for another 25 pages to be fetched.
-                halted = requests.get(job.getId());
-                if (halted != null) {
-                    break;
-                }
-                // Skip anything already searched, so a job resumed after a
-                // restart continues rather than paying for every row twice.
-                if (i % SCRAPER_BATCH == 0) {
-                    prefetchBatch(job, rows.subList(i, Math.min(i + SCRAPER_BATCH, rows.size())));
-                }
-                if (row.getStatus() != BulkSearchRow.Status.PENDING) {
-                    continue;
-                }
-                searchOne(job, row, destination);
-
-                job.setProcessedRows(i + 1);
-                if ((i + 1) % PROGRESS_FLUSH_EVERY == 0 || i == rows.size() - 1) {
-                    recount(job);
-                    jobRepo.save(job);
-                }
-            }
+            BulkSearchJob.Action halted = searchAll(job, rows, destination);
             recount(job);
             int left = job.getTotalRows() - job.getProcessedRows();
             if (halted == BulkSearchJob.Action.PAUSE) {
@@ -210,6 +173,67 @@ public class AsyncBulkSearchProcessor {
     }
 
     /**
+     * Searches every row still waiting, {@link #rowsAtOnce} at a time.
+     *
+     * @return the pause or stop that ended it early, or null when every row was searched
+     */
+    private BulkSearchJob.Action searchAll(BulkSearchJob job, List<BulkSearchRow> rows,
+            Destination destination) {
+        // Skip anything already searched, so a job resumed after a restart
+        // continues rather than paying for every row twice.
+        Queue<BulkSearchRow> waiting = new ConcurrentLinkedQueue<>(rows.stream()
+                .filter(r -> r.getStatus() == BulkSearchRow.Status.PENDING).toList());
+        AtomicReference<BulkSearchJob.Action> halted = new AtomicReference<>();
+        AtomicInteger done = new AtomicInteger();
+        Long tenantId = job.getTenantId();
+
+        Runnable worker = () -> {
+            // The tenant is held per thread; see run().
+            if (tenantId != null) {
+                TenantContext.set(tenantId, false);
+            }
+            try {
+                while (!waiting.isEmpty()) {
+                    BulkSearchJob.Action asked = requests.get(job.getId());
+                    if (asked != null) {
+                        halted.set(asked);
+                        return;
+                    }
+                    BulkSearchRow row = waiting.poll();
+                    if (row == null) {
+                        return;
+                    }
+                    searchOne(job, row, destination);
+                    if (done.incrementAndGet() % PROGRESS_FLUSH_EVERY == 0) {
+                        // One writer at a time: the workers share this job.
+                        synchronized (job) {
+                            recount(job);
+                            jobRepo.save(job);
+                        }
+                    }
+                }
+            } finally {
+                TenantContext.clear();
+            }
+        };
+
+        List<Future<?>> running = new ArrayList<>();
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            for (int i = Math.min(rowsAtOnce, waiting.size()); i > 0; i--) {
+                running.add(pool.submit(worker));
+            }
+        }
+        for (Future<?> f : running) {
+            // Finished already: closing the pool waits. This only passes on a
+            // failure that was not one row's own.
+            if (f.state() == Future.State.FAILED) {
+                throw new IllegalStateException(f.exceptionNow().getMessage(), f.exceptionNow());
+            }
+        }
+        return halted.get();
+    }
+
+    /**
      * Recomputes the counters from the rows themselves.
      *
      * <p>Derived rather than incremented so a resumed job reports the truth: an
@@ -238,48 +262,10 @@ public class AsyncBulkSearchProcessor {
         job.setErrorRows(errors);
     }
 
-    /**
-     * Reads the next rows' ASINs through the scraper's bulk API, so each row's
-     * search finds its page already read.
-     *
-     * <p>Only rows still to search, with an ASIN, in a storefront the scraper
-     * serves. Grouped by storefront because one batch reads one region. Never
-     * fails the run: whatever the batch did not return is looked up row by row,
-     * exactly as without it.</p>
-     */
-    void prefetchBatch(BulkSearchJob job, List<BulkSearchRow> batch) {
-        if (prefetcher == null || scraperSearch == null || !prefetcher.applies()) {
-            return;
-        }
-        Map<String, List<String>> asinsByRegion = new LinkedHashMap<>();
-        for (BulkSearchRow row : batch) {
-            String region = row.getInputRegion() != null ? row.getInputRegion() : job.getRegion();
-            if (row.getStatus() == BulkSearchRow.Status.PENDING
-                    && row.getInputAsin() != null && !row.getInputAsin().isBlank()
-                    && region != null && scraperSearch.handlesStorefront(region)) {
-                asinsByRegion.computeIfAbsent(region, r -> new ArrayList<>())
-                        .add(row.getInputAsin().trim());
-            }
-        }
-        for (Map.Entry<String, List<String>> e : asinsByRegion.entrySet()) {
-            try {
-                prefetcher.prefetch(e.getValue(), e.getKey());
-            } catch (RuntimeException ex) {
-                log.warn("Bulk read of {} ASIN(s) for job {} failed: {}",
-                        e.getValue().size(), job.getId(), ex.getMessage());
-            }
-        }
-    }
-
     private void searchOne(BulkSearchJob job, BulkSearchRow row, Destination destination) {
         try {
-            boolean asinOnly = isAsinOnly(row);
             ChannelSearchRequest request = ChannelSearchRequest.builder()
                     .identifiers(identifiersOf(row))
-                    // An ASIN is Amazon's own code. eBay answered 299 of 303 such
-                    // rows with nothing, and the rest with an unrelated listing.
-                    .markets(asinOnly ? List.of(Marketplace.AMAZON.name()) : null)
-                    .asinOnly(asinOnly)
                     .title(row.getInputTitle())
                     .brand(row.getInputBrand())
                     .judge(job.isJudge())
@@ -332,6 +318,7 @@ public class AsyncBulkSearchProcessor {
             case "FOUND" -> BulkSearchRow.Status.FOUND;
             case "NONE_MATCHED" -> BulkSearchRow.Status.NONE_MATCHED;
             case "NOT_JUDGED" -> BulkSearchRow.Status.NOT_JUDGED;
+            case "PROVIDER_ERROR" -> BulkSearchRow.Status.ERROR;
             default -> BulkSearchRow.Status.NO_LISTINGS;
         };
     }
@@ -351,18 +338,6 @@ public class AsyncBulkSearchProcessor {
         put(ids, "GTIN", row.getInputGtin());
         put(ids, "MPN", row.getInputMpn());
         return ids.isEmpty() ? null : ids;
-    }
-
-    /** Whether the row gives an ASIN and nothing else to search or compare with. */
-    static boolean isAsinOnly(BulkSearchRow row) {
-        return filled(row.getInputAsin())
-                && !filled(row.getInputTitle()) && !filled(row.getInputBrand())
-                && !filled(row.getInputUpc()) && !filled(row.getInputEan())
-                && !filled(row.getInputGtin()) && !filled(row.getInputMpn());
-    }
-
-    private static boolean filled(String value) {
-        return value != null && !value.isBlank();
     }
 
     private void put(Map<String, String> map, String key, String value) {

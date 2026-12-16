@@ -8,13 +8,13 @@ import { LABEL, rowKey, decisionFor } from './addProductHelpers'
 import { marketplaceService } from '../../services/marketplaceService'
 import { productService } from '../../services/productService'
 import { competitorListingService } from '../../services/competitorListingService'
-import { useMarketplaceCodes } from '../../hooks/useMarketplaces'
 import { useNotification } from '../../context/NotificationContext'
 import { brandStore, categoryStore } from '../../services/localMasterData'
-import { detectKey, alternateKey, keywordLadder } from '../../utils/identifiers'
+import { detectKey, alternateKey } from '../../utils/identifiers'
 import {
   conditionOf, identifiersOf, suggestSku, primaryIdentifier, brandOf, looksLikeMatch,
 } from '../../utils/listingToProduct'
+import { isTrackable } from '../../utils/marketplaces'
 import { errorMessage } from '../../services/apiError'
 
 // Add a product by finding it on a marketplace, rather than typing it in.
@@ -32,7 +32,6 @@ import { errorMessage } from '../../services/apiError'
 export default function AddProductWizard({ show, onClose, onManual }) {
   const qc = useQueryClient()
   const { notify } = useNotification()
-  const { codes: marketplaces } = useMarketplaceCodes()
 
   // Suggestions from Master Data, as the manual product form uses. Free text
   // still: brand and category are plain strings on the API, and forcing a
@@ -56,7 +55,6 @@ export default function AddProductWizard({ show, onClose, onManual }) {
   // storefront is a price with no country behind it.
   const [region, setRegion] = useState('US')
   const [result, setResult] = useState(null)
-  const [similar, setSimilar] = useState(null)
   const [sourceKey, setSourceKey] = useState('')
   const [competitors, setCompetitors] = useState(() => new Set())
   // Open by default: the judge turns down the right listing often enough —
@@ -86,40 +84,20 @@ export default function AddProductWizard({ show, onClose, onManual }) {
   }, [result])
   const rejected = useMemo(() => result?.rejected ?? [], [result])
 
-  // The identifier pass answers "what is this?" and stops there: the waterfall
-  // ends at the first channel that returns anything, so an ASIN yields one
-  // Amazon listing and eBay is never asked. The name pass below is what finds
-  // the same product on the other marketplaces.
-  const seen = useMemo(
-    () => new Set([...matches, ...rejected].map(rowKey)),
-    [matches, rejected],
-  )
-  const byName = useMemo(() => {
-    if (!similar) return { matches: [], rejected: [] }
-    const found = similar.matches?.length || similar.rejected?.length
-      ? similar.matches ?? [] : similar.items ?? []
-    const fresh = (list) => (list ?? []).filter((r) => r.marketplaceItemId && !seen.has(rowKey(r)))
-    return { matches: fresh(found), rejected: fresh(similar.rejected) }
-  }, [similar, seen])
-
-  const allRows = useMemo(
-    () => [...matches, ...byName.matches, ...rejected, ...byName.rejected],
-    [matches, byName, rejected],
-  )
-  const otherRejected = useMemo(() => [...rejected, ...byName.rejected], [rejected, byName])
+  const allRows = useMemo(() => [...matches, ...rejected], [matches, rejected])
 
   // Grouped by marketplace. Eight eBay listings read as one group with a count;
   // the same eight in a flat list read as eight separate decisions.
   const groups = useMemo(() => {
     const out = new Map()
-    for (const r of [...matches, ...byName.matches]) {
+    for (const r of matches) {
       const code = String(r.marketplace || '').toUpperCase() || 'OTHER'
       if (!out.has(code)) out.set(code, [])
       out.get(code).push(r)
     }
     for (const rows of out.values()) rows.sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
     return [...out.entries()]
-  }, [matches, byName])
+  }, [matches])
 
   const source = allRows.find((r) => rowKey(r) === sourceKey) || null
 
@@ -155,59 +133,16 @@ export default function AddProductWizard({ show, onClose, onManual }) {
         return
       }
       setSearchedAs(as)
-      setSimilar(null)
       // The best match is the product; everything else the judge accepted is a
       // competitor, pre-ticked because that is nearly always the intent.
       const first = found[0] ?? (res.rejected ?? [])[0]
       setSourceKey(first ? rowKey(first) : '')
       // Not everything found: real scores mean a 12% listing is a different
       // product, and ticking it would put its price into the statistics.
-      setCompetitors(new Set(found.filter(looksLikeMatch).map(rowKey)))
+      setCompetitors(new Set(found.filter((r) => looksLikeMatch(r) && isTrackable(r)).map(rowKey)))
       setStep('pick')
-
-      // Straight after, on the title the marketplace just returned — the one
-      // string good enough to find the same product elsewhere, and the reason
-      // this cannot start any earlier. Not awaited: the exact match is already
-      // on screen with its own spinner underneath.
-      // Cut back to the identifying words: a full marketplace title is
-      // written for search engines, and querying with it finds nothing.
-      if (as !== 'TITLE' && first?.title) pivot.mutate(first.title)
     },
     onError: (e) => notify.error(errorMessage(e, 'The search failed.')),
-  })
-
-  // The identifier is deliberately dropped here: keeping it would re-run the
-  // same exact lookup and return the same single listing.
-  const pivot = useMutation({
-    // Word by word, widest last: the full marketplace title finds nothing
-    // because no rival writes it the same way, and the first query that
-    // returns anything wins. Only an entirely empty response widens it.
-    mutationFn: async (title) => {
-      let last = null
-      for (const query of keywordLadder(title)) {
-        last = await marketplaceService.channelSearch({
-          title: query,
-          markets: markets.length ? markets : undefined,
-          region: region || undefined,
-          maxResults: 12,
-          judge: true,
-        })
-        if (last?.matches?.length || last?.rejected?.length || last?.items?.length) return last
-      }
-      return last
-    },
-    onSuccess: (res) => {
-      setSimilar(res)
-      const found = res.matches?.length || res.rejected?.length ? res.matches ?? [] : res.items ?? []
-      setCompetitors((s) => {
-        const n = new Set(s)
-        found.forEach((r) => { if (r.marketplaceItemId && looksLikeMatch(r)) n.add(rowKey(r)) })
-        return n
-      })
-    },
-    // Non-fatal: the exact match stands on its own, and a failed name search
-    // should not look like a failed add.
-    onError: () => {},
   })
 
   const toConfirm = () => {
@@ -281,7 +216,7 @@ export default function AddProductWizard({ show, onClose, onManual }) {
   })
 
   const close = () => {
-    setStep('find'); setValue(''); setResult(null); setSimilar(null); setSearchedAs('')
+    setStep('find'); setValue(''); setResult(null); setSearchedAs('')
     setSourceKey(''); setCompetitors(new Set())
     setCreated(null); setShowRejected(true); setKey('ASIN'); setAutoKey(true); setRegion('US')
     onClose()
@@ -297,7 +232,7 @@ export default function AddProductWizard({ show, onClose, onManual }) {
   })
   const trackAll = (rows, on) => setCompetitors((sel) => {
     const n = new Set(sel)
-    rows.forEach((r) => (on ? n.add(rowKey(r)) : n.delete(rowKey(r))))
+    rows.filter(isTrackable).forEach((r) => (on ? n.add(rowKey(r)) : n.delete(rowKey(r))))
     return n
   })
 
@@ -364,13 +299,13 @@ export default function AddProductWizard({ show, onClose, onManual }) {
           onKeyChange={(k) => { setKey(k); setAutoKey(false) }}
           onClear={() => { setValue(''); setAutoKey(true) }}
           onSearch={() => search.mutate({ as: key })}
-          markets={markets} setMarkets={setMarkets} marketplaces={marketplaces}
+          markets={markets} setMarkets={setMarkets}
           region={region} setRegion={setRegion} />
       )}
 
       {step === 'pick' && (
-        <PickStep allRows={allRows} groups={groups} otherRejected={otherRejected}
-          searchedAs={searchedAs} value={value} searching={pivot.isPending}
+        <PickStep allRows={allRows} groups={groups} otherRejected={rejected}
+          searchedAs={searchedAs} value={value}
           selection={{ sourceKey, setSourceKey, competitors, toggleCompetitor, trackAll }}
           view={{ expanded, toggleGroup, showRejected, setShowRejected }} />
       )}
