@@ -62,7 +62,7 @@ public class MatchedListing {
      */
     private List<com.priceintel.backend.marketplace.model.ItemIdentifier> identifiers;
 
-    /** {@code MATCH}, {@code EQUIVALENT}, {@code NOT_MATCH} or {@code UNCERTAIN}. */
+    /** {@code MATCH}, {@code EQUIVALENT}, {@code NOT_MATCH}, {@code NOT_USABLE}, {@code SIMILAR} or {@code UNCERTAIN}. */
     private String decision;
 
     /** How likely this is the same product, 0-100. */

@@ -31,8 +31,8 @@ export default function ProviderError({ result, onRetry, busy = false, retryKey 
     <div className="field-note field-note--warn align-items-start" style={{ maxWidth: 'none' }}>
       <FiAlertTriangle size={15} className="flex-shrink-0 mt-1" />
       <div className="flex-grow-1">
-        <div className="fw-semibold">Couldn&apos;t reach the marketplace</div>
-        <div>{result?.message || 'The marketplace could not be reached, so this product was not searched.'}</div>
+        <div className="fw-semibold">The search couldn&apos;t be completed</div>
+        <div>{result?.message || 'The search did not answer, so this product was not searched.'}</div>
       </div>
       {result?.retryable && onRetry && (
         <Button write variant="light" size="sm" icon={FiRotateCcw} loading={busy} className="flex-shrink-0"

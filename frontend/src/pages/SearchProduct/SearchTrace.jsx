@@ -46,7 +46,8 @@ function StepRow({ st }) {
     <div className="d-flex align-items-center flex-wrap gap-2 small">
       <span className={`mr-pill mr-pill--${o.tone}`}>{o.label}</span>
       <span className="fw-semibold">
-        {isAi ? (AI_STEP[st.identifierType] || 'AI') : mpLabel(st.marketplace)}
+        {isAi ? (AI_STEP[st.identifierType] || 'AI')
+          : st.marketplace === 'WEB' ? 'AI web search' : mpLabel(st.marketplace)}
       </span>
       <span className="text-muted">
         {!isAi && `by ${st.identifierType || 'keyword'}`}

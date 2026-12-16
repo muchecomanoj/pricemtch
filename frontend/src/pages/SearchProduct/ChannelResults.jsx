@@ -4,7 +4,7 @@ import Card from '../../components/common/Card'
 import Button from '../../components/common/Button'
 import { ItemIdentifiers, EstimatedBadge, itemCurrency, PriceNote } from '../../components/common/ListingCells'
 import MarketplaceLogo from '../../components/common/MarketplaceLogo'
-import { listingPath } from '../../utils/marketplaces'
+import { listingPath, isTrackable } from '../../utils/marketplaces'
 import { formatCurrency } from '../../utils/format'
 import JudgedListings from './JudgedListings'
 import { ChannelTrace, fmtTime } from './SearchTrace'
@@ -68,7 +68,7 @@ function RawListings({ channel, hitMarket, onAdd }) {
                         Add to catalog
                       </Button>
                     )}
-                    {hitMarket && item.marketplaceItemId && (
+                    {isTrackable({ marketplace: hitMarket }) && item.marketplaceItemId && (
                       <Link className="btn btn-sm btn-light d-inline-flex align-items-center gap-1"
                         to={listingPath(hitMarket, item.marketplaceItemId, item.storefront)}>
                         Details <FiArrowRight />
@@ -98,18 +98,18 @@ export default function ChannelCard({
   channel, judged, hitMarket, busy, refreshing, onRefresh, onRetry, onFindSimilar, similarBusy, onAdd,
 }) {
   return (
-    <Card className="mt-3" title="On the marketplaces"
+    <Card className="mt-3" title="On the web"
       // The time these prices were read, in the header rather than buried
       // in the trace. Marketplace prices move by the hour, so "ours says
       // $2,539.99, Amazon says $2,554.45" is unanswerable without knowing
       // when ours was taken — and the first assumption is always a bug.
       subtitle={`${judged
-        ? 'Every listing here was found by a marketplace. The verdicts on them are AI.'
+        ? 'Found and read by AI web search. Open the page to check a price before using it.'
         : 'Live listings — what competitors are selling and charging.'}${
         channel.finishedAt ? ` Prices as at ${fmtTime(channel.finishedAt)}.` : ''}`}
       actions={(
         <Button write variant="light" icon={FiRefreshCw} loading={refreshing} disabled={busy}
-          title="Re-read the marketplaces, ignoring anything cached. Uses API quota."
+          title="Search the web again instead of using the last answer. Each search is charged to your OpenAI account."
           onClick={onRefresh}>
           Refresh
         </Button>

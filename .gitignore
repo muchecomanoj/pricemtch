@@ -1,8 +1,6 @@
 # Root .gitignore — backend/ and frontend/ keep their own for Maven/Node specifics.
 
 ### Secrets / local env ###
-.env
-.env.local
 .env.*.local
 !.env.example
 
@@ -30,10 +28,10 @@ dist/
 
 ### IDEs ###
 .idea/
-.vscode/
 *.iml
 
 ### OS ###
 .DS_Store
 Thumbs.db
 desktop.ini
+config.bat

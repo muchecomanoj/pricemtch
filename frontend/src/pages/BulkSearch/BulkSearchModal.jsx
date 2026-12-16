@@ -4,8 +4,9 @@ import Modal from '../../components/common/Modal'
 import Button from '../../components/common/Button'
 import { bulkSearchService } from '../../services/bulkSearchService'
 import { useNotification } from '../../context/NotificationContext'
-import { REGIONS, isScrapedRegion } from '../../utils/marketplaces'
+import { REGIONS } from '../../utils/marketplaces'
 import { errorMessage } from '../../services/apiError'
+import { ROWS_PER_MIN, roughMinutes } from './bulkTiming'
 
 // Starting a bulk search.
 //
@@ -14,22 +15,10 @@ import { errorMessage } from '../../services/apiError'
 // that one creates products and never calls a marketplace. Mixing them up
 // silently fills the catalogue with rows nobody reviewed.
 
-// Told BEFORE the upload, so nobody sits on a progress bar waiting for it to
-// hurry up. Measured 15 Dec 2026: 303 rows with eBay and the AI review ran at 36
-// a minute. Rows with only an ASIN skip both and are several times faster.
-const ROWS_PER_MIN = 30
 const MAX_ROWS = 500
 // As on the search form: without a region, a UK-only file is looked for in the
 // US and Canada, and every row comes back "Nothing matched".
 const DEFAULT_REGION = 'US'
-
-function estimate(rows) {
-  const mins = Math.ceil(rows / ROWS_PER_MIN)
-  if (mins < 60) return `about ${mins} minute${mins === 1 ? '' : 's'}`
-  const h = Math.floor(mins / 60)
-  const m = mins % 60
-  return `about ${h} hour${h === 1 ? '' : 's'}${m ? ` ${m} minutes` : ''}`
-}
 
 // Counts the data lines so the estimate is real rather than generic. Only CSV
 // can be counted client-side; a spreadsheet is opaque until the backend reads
@@ -52,11 +41,10 @@ export default function BulkSearchModal({ show, onClose, destination, onStarted 
   const [file, setFile] = useState(null)
   const [rowCount, setRowCount] = useState(null)
   const [region, setRegion] = useState(DEFAULT_REGION)
-  const [judge, setJudge] = useState(true)
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
-    if (!show) { setFile(null); setRowCount(null); setRegion(DEFAULT_REGION); setJudge(true); setBusy(false) }
+    if (!show) { setFile(null); setRowCount(null); setRegion(DEFAULT_REGION); setBusy(false) }
   }, [show])
 
   const pick = async (f) => {
@@ -71,7 +59,7 @@ export default function BulkSearchModal({ show, onClose, destination, onStarted 
     setBusy(true)
     try {
       const job = await bulkSearchService.start(file, {
-        judge,
+        judge: true,
         region,
         country: destination?.country || undefined,
         postalCode: destination?.postalCode || undefined,
@@ -96,7 +84,7 @@ export default function BulkSearchModal({ show, onClose, destination, onStarted 
       )}>
 
       <p className="text-muted small">
-        Searches the marketplaces for every row and shows you what it found.{' '}
+        AI searches the web for every row and shows you the shops and prices it found. Each row is charged to your OpenAI account.{' '}
         <strong>Nothing is added to your catalogue</strong> — you save the rows you want afterwards.
         To create products directly from a file instead, use Import on the Products page.
       </p>
@@ -114,19 +102,10 @@ export default function BulkSearchModal({ show, onClose, destination, onStarted 
         {REGIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
       </select>
       <div className="form-text">
-        The storefront to search for every row. For a file that mixes countries, add a
+        The country to find prices in for every row. For a file that mixes countries, add a
         {' '}<code>region</code> or <code>storefront</code> column: a row&apos;s own value overrides
         this one. A <code>country</code> column does not, because it means country of origin.
       </div>
-      {isScrapedRegion(region) && (
-        <div className="field-note field-note--warn mt-2" style={{ maxWidth: 'none' }}>
-          <FiAlertTriangle size={15} />
-          <span>
-            Amazon is read from its public product pages in this region. A price may be
-            missing when Amazon shows it in another currency because of the reader&apos;s location.
-          </span>
-        </div>
-      )}
 
       {file && (
         <div className={`field-note ${tooBig ? 'field-note--warn' : ''} mt-3`} style={{ maxWidth: 'none' }}>
@@ -139,35 +118,19 @@ export default function BulkSearchModal({ show, onClose, destination, onStarted 
               </>
             ) : rowCount != null ? (
               <>
-                <strong>{rowCount} row{rowCount === 1 ? '' : 's'} — {estimate(rowCount)}.</strong>{' '}
+                <strong>{rowCount} row{rowCount === 1 ? '' : 's'} — {roughMinutes(rowCount / ROWS_PER_MIN)}.</strong>{' '}
                 This runs in the background, so you can leave the page and come back to it.
               </>
             ) : (
               <>
-                <strong>Around {ROWS_PER_MIN} rows a minute</strong>, faster when the file only has
-                ASINs. This runs in the background, so you can leave the page and come back to it.
+                <strong>Around {ROWS_PER_MIN} rows a minute.</strong> This runs in
+                the background, so you can leave the page and come back to it.
               </>
             )}
           </span>
         </div>
       )}
 
-      <div className="form-check mt-3">
-        <input className="form-check-input" type="checkbox" id="bulk-judge"
-          checked={!judge} onChange={(e) => setJudge(!e.target.checked)} />
-        <label className="form-check-label small" htmlFor="bulk-judge">
-          Skip the AI review — faster, but every listing comes back unverified and has to be
-          checked by hand.
-        </label>
-      </div>
-
-      {destination?.country && (
-        <div className="form-text mt-3">
-          eBay delivery costs will be figured to {destination.country}
-          {destination.postalCode ? ` ${destination.postalCode}` : ''}, as set on the search screen.
-          Amazon has no address parameter, so it is not used there.
-        </div>
-      )}
     </Modal>
   )
 }

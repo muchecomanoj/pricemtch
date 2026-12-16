@@ -2,7 +2,6 @@ package com.priceintel.backend.service.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -10,10 +9,8 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -25,7 +22,6 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.priceintel.backend.dto.request.ChannelSearchRequest;
 import com.priceintel.backend.dto.request.MarketplaceSearchRequest;
 import com.priceintel.backend.dto.response.ChannelSearchResponse;
 import com.priceintel.backend.entity.BulkSearchJob;
@@ -37,7 +33,6 @@ import com.priceintel.backend.marketplace.model.SearchResult;
 import com.priceintel.backend.marketplace.model.SearchResultItem;
 import com.priceintel.backend.repository.BulkSearchJobRepository;
 import com.priceintel.backend.repository.BulkSearchRowRepository;
-import com.priceintel.backend.service.MarketplaceService;
 
 /**
  * Why a search came back empty.
@@ -54,88 +49,9 @@ class EmptySearchReasonTest {
 
     private static final String ASIN = "B001ZS9VCY";
 
-    @Mock MarketplaceService marketplaceService;
-    @Mock ProductImageSearchService imageSearchService;
-    @Mock ImageDescriptionService imageDescriptionService;
-    @Mock ListingJudgeService judgeService;
-    @Mock MarketplaceItemService marketplaceItems;
-
-    private ChannelSearchPlanner planner;
-
-    @BeforeEach
-    void setUp() {
-        planner = new ChannelSearchPlanner(marketplaceService, imageSearchService,
-                imageDescriptionService, judgeService, marketplaceItems);
-        // eBay does not index ASINs: it answers, with nothing.
-        when(marketplaceService.search(eq(Marketplace.EBAY), any())).thenReturn(empty().build());
-    }
-
     private static SearchResult.SearchResultBuilder empty() {
         return SearchResult.builder().items(new ArrayList<>()).totalResults(0)
                 .sourceTimestamp(LocalDateTime.now());
-    }
-
-    private ChannelSearchResponse searchUk() {
-        return planner.search(ChannelSearchRequest.builder()
-                .identifiers(Map.of("ASIN", ASIN)).region("GB").judge(true).build());
-    }
-
-    @Nested
-    @DisplayName("the planner's answer")
-    class Planner {
-
-        @Test
-        @DisplayName("found on Amazon but unpriced says so, not 'check the identifier'")
-        void unpricedIsNamed() {
-            when(marketplaceService.search(eq(Marketplace.AMAZON), any()))
-                    .thenReturn(empty().hiddenUnpriced(1).build());
-
-            ChannelSearchResponse r = searchUk();
-
-            assertThat(r.getStatus()).isEqualTo("NO_LISTINGS");
-            assertThat(r.getMessage()).startsWith("Found on Amazon, but the listing has no price")
-                    .doesNotContain("Check the identifier");
-            assertThat(r.isRetryable()).isFalse();
-            assertThat(r.getSteps()).anyMatch(s -> "AMAZON".equals(s.getMarketplace())
-                    && "UNPRICED".equals(s.getOutcome()));
-        }
-
-        @Test
-        @DisplayName("an Amazon reader that failed is 'could not search', and retryable")
-        void readerFailureIsNotAResult() {
-            when(marketplaceService.search(eq(Marketplace.AMAZON), any()))
-                    .thenReturn(empty().incomplete(true).build());
-
-            ChannelSearchResponse r = searchUk();
-
-            assertThat(r.getMessage()).startsWith("Could not search Amazon");
-            assertThat(r.isRetryable()).isTrue();
-        }
-
-        @Test
-        @DisplayName("an Amazon call that threw is 'could not search', and retryable")
-        void thrownErrorIsNotAResult() {
-            // Row 102: the reader's reply could not even be parsed.
-            when(marketplaceService.search(eq(Marketplace.AMAZON), any()))
-                    .thenThrow(new IllegalStateException("Error while extracting response"));
-
-            ChannelSearchResponse r = searchUk();
-
-            assertThat(r.getMessage()).startsWith("Could not search Amazon");
-            assertThat(r.isRetryable()).isTrue();
-        }
-
-        @Test
-        @DisplayName("truly nothing anywhere keeps the old wording")
-        void nothingAnywhere() {
-            when(marketplaceService.search(eq(Marketplace.AMAZON), any()))
-                    .thenReturn(empty().build());
-
-            ChannelSearchResponse r = searchUk();
-
-            assertThat(r.getMessage()).startsWith("Searched every channel and found nothing");
-            assertThat(r.isRetryable()).isFalse();
-        }
     }
 
     @Nested
